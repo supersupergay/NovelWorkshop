@@ -30,7 +30,7 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  run('status("上次失败",true)');docEvents.get('input')();
  assert.equal(elements.get('status').dataset.tone,'normal');
  run('status("离开前失败",true)');document.hidden=true;docEvents.get('visibilitychange')();
- document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'就绪。');
+ document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'就绪');
  document.hidden=true;docEvents.get('visibilitychange')();run('status("后台刚完成",true)');
  document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('status').textContent,'后台刚完成');
  docEvents.get('click')();
@@ -138,7 +138,13 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  await click('chat-send');
  assert(elements.get('input-preview').open);
  assert.equal(run('conversation().turns.length'),0);
- await click('preview-confirm');
+ assert.notEqual(elements.get('status').textContent,'写手正在回复...');
+ const replyDone=elements.get('preview-confirm').onclick();
+ for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'写手正在回复...');
+ await replyDone;
+ for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'对话已保存');
+ assert.equal(run('statusText("服务失败。可以重试。")'),'服务失败。可以重试');
+ assert.equal(run('statusText("Connection failed.")'),'Connection failed');
  assert.equal(run('conversation().turns[0].reply'),'聊天里的试写。');
  assert.equal(run('state.versions.length'),versionCount);
  for(const revisionUsesChat of [true,false]){

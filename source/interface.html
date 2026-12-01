@@ -19,6 +19,8 @@ button:hover,.button:hover{background:var(--soft)}button:disabled{cursor:default
 button.primary{background:var(--green);color:white;border-color:var(--green)}button.primary:hover{background:#2d6050}
 header button,header .button{background:#304f43;color:#fff;border-color:#6e887c}header button:hover,header .button:hover{background:#3f6254}
 main{max-width:1520px;margin:auto;padding:18px clamp(12px,3vw,42px) 42px}
+#status,#work-status{font-size:13px;line-height:1.5}
+#chat-status,#autosave-state{font-size:12px;line-height:1.5}
 #status{padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#eeebe0;margin-bottom:12px;min-height:40px}
 #status[data-tone="error"]{background:#f8e7dc;color:#772e1b}
 .box{background:var(--white);border:1px solid var(--line);border-radius:9px;padding:15px;margin-bottom:12px;min-width:0}
@@ -41,7 +43,7 @@ input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left
 #version{width:auto;max-width:100%}.divider{border-top:1px solid var(--line);margin:12px 0}
 @media(max-width:900px){.desk{grid-template-columns:1fr}}
 @media(max-width:630px){.grid,.provider-grid{grid-template-columns:1fr}#chapters{max-height:170px}.card-grid{grid-template-columns:85px minmax(0,1fr)}}
-#work-status{padding:8px 10px;margin-bottom:8px;background:var(--soft);border-radius:5px;white-space:pre-wrap}#commentary-body{white-space:pre-wrap;line-height:1.9}dialog{border:1px solid var(--line);border-radius:10px;padding:24px;max-width:440px;width:90%;background:var(--white)}dialog::backdrop{background:#152b2466}
+#work-status{padding:8px 10px;margin:12px 0 8px;background:var(--soft);border-radius:5px;white-space:pre-wrap}#commentary-body{white-space:pre-wrap;line-height:1.9}dialog{border:1px solid var(--line);border-radius:10px;padding:24px;max-width:440px;width:90%;background:var(--white)}dialog::backdrop{background:#152b2466}
 [hidden]{display:none!important}.discussion-turn{margin:12px 0;padding:12px;border-left:3px solid #9baa9c;background:#f5f4ed;white-space:pre-wrap;overflow-wrap:anywhere}.discussion-turn.user{border-color:#457462;background:#e8f0e8}.locate{padding:1px 7px;margin-left:6px;font-size:12px}#body::selection{background:#ffe0a4;color:#222}#commentary-body{overflow-wrap:anywhere}
 
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -118,7 +120,7 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
         <button id="project-new">新建项目</button>
       </div>
       <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
-      <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份。</p><p class="hint" id="directory-state"></p>
+      <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
       <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
     </div>
   </details>
@@ -251,11 +253,24 @@ const applied = {};
 const buttonIds = ["project-rename", "confirm-rename", "cancel-rename", "save-rules", "new-card", "save-card",
   "generate", "manual", "review", "revise", "approve", "save-style", "project-new", "project-delete", "project-save", "project-open", "save-review-requirements", "apply-directory", "comment", "create-project", "cancel-project", "save-commentator-persona", "send-comment-reply", "delete-comment"];
 let statusVersion = 0, awayVersion = null, refreshProgress = null;
+let foregroundProgress = null;
+const replyPendingText = "写手正在回复...";
+let latestStatus = {message:"正在加载……", error:false};
+function statusText(message) {
+  return message.trimEnd().replace(/。+$|(?<!\.)\.$/u, "");
+}
+function renderStatus() {
+  const waiting = pendingRequests.get(project)?.replying;
+  const message = waiting && !latestStatus.error ? replyPendingText : latestStatus.message;
+  $("status").textContent = message;
+  $("work-status").textContent = latestStatus.error ? message : foregroundProgress || message;
+  $("status").dataset.tone = latestStatus.error ? "error" : "normal";
+}
 function status(message, error = false) {
   statusVersion++;
-  $("status").textContent = message;
-  $("status").dataset.tone = error ? "error" : "normal";
-  $("work-status").textContent = message;
+  latestStatus = {message:statusText(message), error};
+  if (foregroundProgress !== null && !error) foregroundProgress = latestStatus.message;
+  renderStatus();
 }
 function clearPreviousError() {
   if ($("status").dataset.tone === "error") status("就绪。");
@@ -456,6 +471,8 @@ function paintChat() {
       pendingRequests.delete(project);
       chatRequest = null;
     }
+    if (chatRequest?.replying) $("chat-status").textContent = replyPendingText;
+    renderStatus();
     renderedChat = null;
   }
   const revision = data.turns.length;
@@ -537,7 +554,7 @@ async function sendChat(show) {
   }
   function finish() {
     if (pendingRequests.get(requestedProject) === ticket) pendingRequests.delete(requestedProject);
-    if (ticket === chatRequest) { chatRequest = null; updateChatButtons(); paintPending(); }
+    if (ticket === chatRequest) { chatRequest = null; renderStatus(); updateChatButtons(); paintPending(); }
   }
   function chatFailed(error) {
     if (!current()) return;
@@ -549,7 +566,9 @@ async function sendChat(show) {
   async function send(preview) {
     if (project !== requestedProject || conversation().epoch !== data.epoch) return;
     track();
-    $("chat-status").textContent = "写手正在回复……";
+    ticket.replying = true;
+    $("chat-status").textContent = replyPendingText;
+    renderStatus();
     try {
       const result = await action("chat-send", {...data, token:preview.token});
       if (pendingRequests.get(requestedProject) !== ticket) return;
@@ -561,7 +580,8 @@ async function sendChat(show) {
       state.writer_chat = result;
       pendingRefs = [];
       $("chat-input").value = "";
-      $("chat-status").textContent = "对话已保存。";
+      $("chat-status").textContent = "对话已保存";
+      if (!busy && !latestStatus.error) status("对话已保存");
       paintChat();
       $("chat-log").scrollTop = $("chat-log").scrollHeight;
     } catch (error) { chatFailed(error); }
@@ -674,6 +694,7 @@ async function task(working, operation) {
   busy = true;
   updateButtons();
   clearPreviousError();
+  foregroundProgress = working;
   if (working) status(working);
   const startVersion = statusVersion;
   let requestNumber = 0;
@@ -681,8 +702,11 @@ async function task(working, operation) {
     const version = statusVersion, number = ++requestNumber, owner = project;
     try {
       const progress = await request("progress");
-      if (refreshProgress === pollProgress && number === requestNumber && owner === project && version === statusVersion)
-        $("work-status").textContent = progress.message || $("status").textContent;
+      if (refreshProgress === pollProgress && number === requestNumber && owner === project && version === statusVersion) {
+        foregroundProgress = ["writer","reviewer","commentator"].includes(progress.stage) && progress.message
+          ? statusText(progress.message) : latestStatus.message;
+        renderStatus();
+      }
     } catch {}
   }
   refreshProgress = working ? pollProgress : null;
@@ -694,7 +718,8 @@ async function task(working, operation) {
   finally {
     clearInterval(poll);
     refreshProgress = null;
-    $("work-status").textContent = $("status").textContent;
+    foregroundProgress = null;
+    renderStatus();
     busy = false;
     updateButtons();
     void autosaveTick();
@@ -1004,11 +1029,11 @@ async function autosaveTick() {
   try {
     const result = await action("autosave", {workspace:captureWorkspace()});
     autosaveDue.set(savingProject, Date.now() + AUTOSAVE_MS);
-    $("autosave-state").textContent = result.skipped ? "已由其他页面自动保存，保留最近两份。" : "自动保存完成：" + result.path + (result.notice ? "。" + result.notice : "");
+    $("autosave-state").textContent = statusText(result.skipped ? "已由其他页面自动保存，保留最近两份" : "自动保存完成：" + result.path + (result.notice ? "。" + result.notice : ""));
   } catch (error) {
     // A failed save never causes a write/review retry or removes editor content.
     autosaveDue.set(savingProject, Date.now() + 60000);
-    $("autosave-state").textContent = "自动保存失败：" + error.message + " 一分钟后重试。";
+    $("autosave-state").textContent = "自动保存失败：" + error.message + " 一分钟后重试";
   } finally { busy = false; updateButtons(); }
 }
 setInterval(autosaveTick, 1000);
