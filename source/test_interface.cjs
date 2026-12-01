@@ -16,7 +16,8 @@ class Element {
 }
 function parse(html){let out=[];for(const m of html.matchAll(/<(input|textarea|select|button|div|p|span|a|details|dialog|label)[^>]*\bid="([^"]+)"[^>]*>/g)){const e=new Element(m[1]);e.id=m[2];e.open=/\sopen(?:\s|>)/.test(m[0]);elements.set(e.id,e);out.push(e);if(e.tagName==='select'){const o=new Element('option');e.children.push(o);}}return out;}
 const html=fs.readFileSync(path.join(__dirname,'interface.html'),'utf8');parse(html);
-const document={documentElement:new Element("html"),getElementById:id=>elements.get(id)||null,createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].filter(e=>['textarea','input'].includes(e.tagName)),body:new Element('body')};
+const docEvents=new Map();
+const document={addEventListener:(name,fn)=>docEvents.set(name,fn),documentElement:new Element("html"),getElementById:id=>elements.get(id)||null,createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].filter(e=>['textarea','input'].includes(e.tagName)),body:new Element('body')};
 let url='', modelServer=null, modelCalls=0, reviewCalls=0, reviewMode='retry', readerFail=false, allowConfirm=true, confirmations=[], routes=[], paints=0;
 const intervals=[];
 const ctx=vm.createContext({document,localStorage:{getItem:()=>null,setItem:()=>{}},console,URL,URLSearchParams,Blob,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id;},clearInterval,requestAnimationFrame:fn=>setTimeout(()=>{paints++;fn();},0),getComputedStyle:()=>({}),confirm:message=>{confirmations.push(message);return allowConfirm;},window:{addEventListener:()=>{}},fetch:async(route,config={})=>{routes.push({route,body:elements.get("body").value,paints});return fetch(new URL(route,url),{...config,headers:{...config.headers,Origin:new URL(url).origin}});}});
@@ -26,6 +27,13 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
 (async()=>{
  url=await new Promise((resolve,reject)=>{proc.stdout.on('data',chunk=>{const match=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]+/);if(match)resolve(match[0]);});proc.on('error',reject);proc.on('exit',code=>reject(Error('server exited '+code)));});
  run(html.split('<script>')[1].split('</script>')[0]);await wait();
+ run('status("上次失败",true)');docEvents.get('input')();
+ assert.equal(elements.get('status').dataset.tone,'normal');
+ run('status("离开前失败",true)');document.hidden=true;docEvents.get('visibilitychange')();
+ document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'就绪。');
+ document.hidden=true;docEvents.get('visibilitychange')();run('status("后台刚完成",true)');
+ document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('status').textContent,'后台刚完成');
+ docEvents.get('click')();
  assert.equal(elements.get('config').open,false);
  assert.equal(elements.get('new-project-dialog').open,false);
  assert.equal(elements.get('comment').disabled,true);
@@ -137,7 +145,10 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
    elements.get('revision-use-chat').checked=revisionUsesChat;
    elements.get('use-chat').checked=!revisionUsesChat;
    for(const [button,includesChat] of [['revision-preview',revisionUsesChat],['write-preview',!revisionUsesChat]]){
+     const before=elements.get('status').textContent;
      await click(button);
+     assert.equal(elements.get('status').textContent,before);
+     assert.equal(elements.get('work-status').textContent,before);
      const headings=elements.get('preview-content').children.map(box=>box.children[0].textContent);
      assert.equal(headings.includes('本次改稿底稿'),button==='revision-preview');
      assert.equal(headings.some(text=>text.startsWith('相关聊天')),includesChat);

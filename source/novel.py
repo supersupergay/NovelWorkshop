@@ -15,7 +15,7 @@ from threading import Lock, RLock
 from urllib.parse import parse_qs, urlsplit, quote
 import webbrowser
 
-from providers import AppError, PROVIDERS, ROLE_NAMES, SUFFIXES, call_model, needs_key, normalize_base, public_presets, list_models, validate_destination, normalize_endpoint, endpoint
+from providers import AppError, PROVIDERS, ROLE_NAMES, SUFFIXES, call_model, needs_key, normalize_base, public_presets, list_models, model_id, validate_destination, normalize_endpoint, endpoint
 from projects import ProjectStore, FORMAT, MAX_PROJECT_BYTES, validate_project
 from exports import export_document
 import writer_chat as chat
@@ -307,6 +307,7 @@ class Workshop:
                     "provider": initial_provider, "base": PROVIDERS[initial_provider].base,
                     "model": "" if role == "commentator" else PROVIDERS[initial_provider].model,
                 }
+                profile["model"] = model_id(profile, profile["model"])
                 profile["key"] = ""
                 self.settings[role] = profile
 
@@ -333,6 +334,9 @@ class Workshop:
             if not key and previous["provider"] == provider_id and previous["base"] == base:
                 key = previous["key"]
         profile = {"provider": provider_id, "base": base, "model": model, "key": key, "protocol": data.get("protocol", "chat") if provider_id == "custom_endpoint" else provider.protocol}
+        profile["model"] = model_id(profile, model)
+        if require_model and not profile["model"]:
+            raise AppError("请填写模型 ID。")
         if role == "writer":
             limit = data.get("input_limit", chat.DEFAULT_LIMIT)
             if type(limit) is not int or not 1024 <= limit <= 1_000_000:

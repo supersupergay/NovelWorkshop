@@ -67,7 +67,10 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
 #writer-panel{position:sticky;top:10px;height:clamp(460px,75vh,900px);min-height:360px;display:flex;flex-direction:column;resize:vertical;overflow:auto}
 #review-panel{max-height:80vh;overflow-y:auto;scrollbar-gutter:stable}
 #writer-panel > :not(#chat-log){flex-shrink:0}
-.chat-composer{display:grid;gap:10px;min-width:0}
+.chat-composer{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+#status,#work-status,#chat-status,#chat-refs button{overflow-wrap:anywhere}
+#chat-status{min-width:0;max-height:3.3em;overflow:auto}
+#chat-refs button{max-width:100%}
 #chat-refs:empty,#chat-status:empty{display:none}
 #chat-send{margin-inline-start:auto}
 #ref-dialog[open]{display:grid;gap:14px;max-height:90vh;overflow:auto}
@@ -247,11 +250,31 @@ const roles = {writer:"写手", reviewer:"审稿", commentator:"定稿评论"};
 const applied = {};
 const buttonIds = ["project-rename", "confirm-rename", "cancel-rename", "save-rules", "new-card", "save-card",
   "generate", "manual", "review", "revise", "approve", "save-style", "project-new", "project-delete", "project-save", "project-open", "save-review-requirements", "apply-directory", "comment", "create-project", "cancel-project", "save-commentator-persona", "send-comment-reply", "delete-comment"];
+let statusVersion = 0, awayVersion = null, refreshProgress = null;
 function status(message, error = false) {
+  statusVersion++;
   $("status").textContent = message;
   $("status").dataset.tone = error ? "error" : "normal";
   $("work-status").textContent = message;
 }
+function clearPreviousError() {
+  if ($("status").dataset.tone === "error") status("就绪。");
+}
+for (const event of ["click","input","change"]) document.addEventListener(event, clearPreviousError, true);
+function markAway() {
+  if (awayVersion === null) awayVersion = statusVersion;
+}
+function resumeStatus() {
+  if (document.hidden) return;
+  if (awayVersion === statusVersion) clearPreviousError();
+  awayVersion = null;
+  if (refreshProgress) void refreshProgress();
+}
+document.addEventListener("visibilitychange", () => document.hidden ? markAway() : resumeStatus());
+window.addEventListener("blur", markAway);
+window.addEventListener("focus", resumeStatus);
+window.addEventListener("pagehide", markAway);
+window.addEventListener("pageshow", resumeStatus);
 function el(tag, value, className) {
   const element = document.createElement(tag);
   if (value !== undefined) element.textContent = value;
@@ -516,6 +539,12 @@ async function sendChat(show) {
     if (pendingRequests.get(requestedProject) === ticket) pendingRequests.delete(requestedProject);
     if (ticket === chatRequest) { chatRequest = null; updateChatButtons(); paintPending(); }
   }
+  function chatFailed(error) {
+    if (!current()) return;
+    $("chat-status").textContent = "";
+    status(error.message || "写手聊天请求失败。", true);
+  }
+  clearPreviousError();
   track();
   async function send(preview) {
     if (project !== requestedProject || conversation().epoch !== data.epoch) return;
@@ -535,7 +564,7 @@ async function sendChat(show) {
       $("chat-status").textContent = "对话已保存。";
       paintChat();
       $("chat-log").scrollTop = $("chat-log").scrollHeight;
-    } catch (error) { if (current()) $("chat-status").textContent = error.message + " 可点击发送重试。"; }
+    } catch (error) { chatFailed(error); }
     finally { finish(); }
   }
   try {
@@ -544,7 +573,7 @@ async function sendChat(show) {
     if (!current()) return;
     if (show || /全文|整章|全篇/.test(data.question) || data.refs.some(r => r.kind === "draft")) showPreview(preview, "发送给写手", () => send(preview));
     else await send(preview);
-  } catch (error) { if (current()) $("chat-status").textContent = error.message; }
+  } catch (error) { chatFailed(error); }
   finally { finish(); }
 }
 $("chat-send").onclick = () => sendChat(false);
@@ -588,7 +617,7 @@ async function prepareWriting(operation, data, label, viewOnly=false) {
     switchPanel("body");
   }), operation === "generate" ? "确认生成新版本" : "确认改稿并保存新版本");
 }
-$("write-preview").onclick = () => task("读取本次写作参考……", () =>
+$("write-preview").onclick = () => task(null, () =>
   prepareWriting("generate", {number:active}, "生成第 " + active + " 章正文", true));
 
 function cardInput() {
@@ -644,13 +673,32 @@ async function task(working, operation) {
   if (busy) return;
   busy = true;
   updateButtons();
-  status(working);
-  const poll = setInterval(async () => {
-    try { const progress = await request("progress"); if (busy && progress.message) $("work-status").textContent = progress.message; } catch {}
-  }, 700);
-  try { await operation(); }
-  catch (error) { status(error.message || "操作失败。", true); }
-  finally { clearInterval(poll); busy = false; updateButtons(); void autosaveTick(); }
+  clearPreviousError();
+  if (working) status(working);
+  const startVersion = statusVersion;
+  let requestNumber = 0;
+  async function pollProgress() {
+    const version = statusVersion, number = ++requestNumber, owner = project;
+    try {
+      const progress = await request("progress");
+      if (refreshProgress === pollProgress && number === requestNumber && owner === project && version === statusVersion)
+        $("work-status").textContent = progress.message || $("status").textContent;
+    } catch {}
+  }
+  refreshProgress = working ? pollProgress : null;
+  const poll = working ? setInterval(pollProgress, 700) : null;
+  try {
+    await operation();
+    if (working && statusVersion === startVersion) status("就绪。");
+  } catch (error) { status(error.message || "操作失败。", true); }
+  finally {
+    clearInterval(poll);
+    refreshProgress = null;
+    $("work-status").textContent = $("status").textContent;
+    busy = false;
+    updateButtons();
+    void autosaveTick();
+  }
 }
 async function load(number = null, version = null, start = false) {
   let workspace = null;
@@ -1265,7 +1313,7 @@ $("save-card").onclick = () => task("保存章节卡……", async () => {
   await keepEdits(input.number, draft?.id ?? null);
   status("章节卡已保存。");
 });
-$("generate").onclick = () => task("核对正文生成任务……", async () => {
+$("generate").onclick = () => task(null, async () => {
   requireCleanDraft();
   requireAppliedProfiles(["writer"]);
   if (active === null) throw Error("请先保存章节卡。");
@@ -1294,10 +1342,10 @@ function prepareRevision(selection, viewOnly=false) {
   return prepareWriting(selection ? "selection" : "revise", data, label + " · 底稿 #" + draft.id, viewOnly);
 }
 $("revision-preview").onmousedown = event => event.preventDefault();
-$("revision-preview").onclick = () => task("读取本次改稿参考……", () => prepareRevision(selectedReference(), true));
-$("revise").onclick = () => task("核对全文改稿任务……", () => prepareRevision(null));
+$("revision-preview").onclick = () => task(null, () => prepareRevision(selectedReference(), true));
+$("revise").onclick = () => task(null, () => prepareRevision(null));
 $("revise-selection").onmousedown = event => event.preventDefault();
-$("revise-selection").onclick = () => task("核对改稿选段……", () => {
+$("revise-selection").onclick = () => task(null, () => {
   const selection = selectedReference();
   if (!selection) throw Error("请在正文中选中要改写的文字。");
   return prepareRevision(selection);
