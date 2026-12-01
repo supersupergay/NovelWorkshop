@@ -121,6 +121,10 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  elements.get('body').value='新版本';await click('manual');assert(elements.get('comment').disabled);assert(elements.get('send-comment-reply').disabled);assert(elements.get('commentary-hint').textContent.includes('过期'));assert.equal(modelCalls,callsBefore);
  // A full manuscript reference is previewed before sending to the configured writer.
  const versionCount=run('state.versions.length');
+ await click('personalize');assert(elements.get('personalize-dialog').open);
+ elements.get('chat-style').value='先给结论';await click('save-chat-style');
+ await click('personalize');assert.equal(elements.get('chat-style').value,'先给结论');
+ elements.get('chat-style').value='未保存';await click('cancel-chat-style');
  await click('chat-version');
  elements.get('chat-input').value='试写一段';
  await click('chat-send');
@@ -129,6 +133,18 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  await click('preview-confirm');
  assert.equal(run('conversation().turns[0].reply'),'聊天里的试写。');
  assert.equal(run('state.versions.length'),versionCount);
+ for(const revisionUsesChat of [true,false]){
+   elements.get('revision-use-chat').checked=revisionUsesChat;
+   elements.get('use-chat').checked=!revisionUsesChat;
+   for(const [button,includesChat] of [['revision-preview',revisionUsesChat],['write-preview',!revisionUsesChat]]){
+     await click(button);
+     const headings=elements.get('preview-content').children.map(box=>box.children[0].textContent);
+     assert.equal(headings.includes('本次改稿底稿'),button==='revision-preview');
+     assert.equal(headings.some(text=>text.startsWith('相关聊天')),includesChat);
+     assert(elements.get('preview-confirm').hidden);
+     await click('preview-close');
+   }
+ }
  const citations=elements.get('chat-log').querySelectorAll('button');
  assert.deepEqual(citations.map(button=>button.textContent),['引用','引用']);
  const callsBeforeCiting=modelCalls;

@@ -82,7 +82,7 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
 #chat-refs{max-height:100px;overflow:auto;padding:4px}#chat-refs button{white-space:normal;text-align:left}
 #chat-model{max-width:55%;overflow-wrap:anywhere}#chat-input{min-height:64px;max-height:22vh}
 .chapter-picker,.chat-menu{position:relative}.popover{position:absolute;z-index:2;min-width:230px;max-width:90vw;background:var(--white);padding:12px;border:1px solid var(--line);border-radius:6px;box-shadow:0 4px 16px #16291d22}
-.chat-menu .popover{right:0}.chapter-picker summary{overflow-wrap:anywhere}#chapters{max-height:38vh}
+.chat-menu .popover{right:0;display:grid;gap:6px}.chapter-picker summary{overflow-wrap:anywhere}#chapters{max-height:38vh}
 #card-editor{border-top:1px solid var(--line);padding-top:8px}#panel-switch{display:none}
 #input-preview{max-width:760px;max-height:88vh;overflow:auto}#preview-content{max-height:52vh;overflow:auto}
 #body{height:clamp(280px,52vh,700px);min-height:220px}
@@ -150,7 +150,7 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
   <div class="grid" id="workspace" data-panel="body">
     <aside class="box" id="writer-panel">
       <div class="row"><h2>写手聊天</h2><span id="chat-model" class="hint"></span>
-        <details class="chat-menu"><summary aria-label="聊天菜单">···</summary><div class="popover"><button id="chat-clear">清空聊天并重来</button></div></details></div>
+        <details class="chat-menu" id="chat-menu"><summary aria-label="聊天菜单">···</summary><div class="popover"><button id="personalize">个性化</button><button id="chat-clear">清空聊天并重来</button></div></details></div>
       <p class="hint">全书共用</p>
       <div id="chat-log" role="log" aria-label="全书写手聊天"></div>
       <div class="chat-composer">
@@ -200,7 +200,8 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
           <div id="issues"></div>
           <label for="instruction">改稿指令</label>
           <textarea id="instruction" maxlength="10000" placeholder="勾选希望写手处理的问题，也可直接补充要求。"></textarea>
-          <div class="actions"><button id="revise">整章改稿</button><button id="revise-selection">只改选中文字</button></div>
+          <label><input id="revision-use-chat" type="checkbox" checked> 本次参考聊天</label>
+          <div class="actions"><button id="revision-preview">查看本次改稿参考</button><button id="revise">整章改稿</button><button id="revise-selection">只改选中文字</button></div>
           <div class="divider"></div>
           <label for="notes">定稿台账</label>
           <p class="hint">确认人物知情、事件和伏笔变更。后续章节会引用这里的记录。</p>
@@ -225,6 +226,10 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
     </div>
   </section>
 </main>
+<dialog id="personalize-dialog" aria-labelledby="personalize-title"><h2 id="personalize-title">个性化</h2>
+<label for="chat-style">本书的写手聊天风格</label><textarea id="chat-style" maxlength="4000" rows="5" placeholder="例如：先给我结论，再给两个可选方向。"></textarea>
+<p class="hint">只用于写手聊天。留空使用默认风格。</p>
+<div class="actions"><button id="save-chat-style" class="primary">保存</button><button id="cancel-chat-style">取消</button></div></dialog>
 <dialog id="ref-dialog"><h2>添加参考</h2><label>资料类型<select id="ref-kind"><option value="draft">正文与历史版本</option><option value="card">章节卡</option><option value="rules">故事规则</option><option value="style">写作风格</option><option value="message">历史聊天</option></select></label>
 <label id="ref-chapter-label">章节<select id="ref-chapter"></select></label><label id="ref-version-label">稿件版本<select id="ref-version"></select></label>
 <label id="ref-message-label">消息<select id="ref-message"></select></label><div class="actions"><button id="ref-confirm">加入待发参考</button><button id="ref-close">关闭</button></div></dialog>
@@ -460,6 +465,7 @@ function showPreview(preview, title, callback, confirmLabel=title) {
   $("preview-meta").textContent = title + " · " + preview.model + " · 预计输入 " + preview.characters + " 字符（额度 " + preview.limit + "）";
   const p = preview.payload, c = p.context || p, box = $("preview-content");
   box.replaceChildren();
+  if (p.chat_style) box.append(details("写手聊天风格", p.chat_style));
   if (p.question) box.append(details("本轮问题", p.question));
   if (p.current_chapter) box.append(details("当前章节", p.current_chapter));
   if (p.context) {
@@ -486,10 +492,10 @@ function updateChatButtons() {
   const locked = busy || !project;
   for (const id of ["chat-add","chat-send","chat-preview","chat-input"]) $(id).disabled = locked || Boolean(chatRequest);
   for (const cite of $("chat-log").querySelectorAll("button")) cite.disabled = locked || Boolean(chatRequest);
-  $("chat-clear").disabled = locked;
+  $("personalize").disabled = $("chat-clear").disabled = locked;
   $("chat-card").disabled = locked || !active;
   $("chat-version").disabled = $("chat-selection").disabled = locked || !draft;
-  $("revise-selection").disabled = locked || !draft;
+  $("revision-preview").disabled = $("revise-selection").disabled = locked || !draft;
   $("write-preview").disabled = locked || !active;
   $("prev-chapter").disabled = locked || !adjacent(-1);
   $("next-chapter").disabled = locked || !adjacent(1);
@@ -543,6 +549,19 @@ async function sendChat(show) {
 }
 $("chat-send").onclick = () => sendChat(false);
 $("chat-preview").onclick = () => sendChat(true);
+$("personalize").onclick = () => {
+  $("chat-menu").open = false;
+  $("chat-style").value = state.chat_style || "";
+  $("personalize-dialog").showModal();
+  $("chat-style").focus();
+};
+$("cancel-chat-style").onclick = () => $("personalize-dialog").close();
+$("save-chat-style").onclick = () => task("保存写手聊天风格……", async () => {
+  const result = await action("chat-style", {style:$("chat-style").value});
+  state.chat_style = result.chat_style;
+  $("personalize-dialog").close();
+  status("写手聊天风格已保存。");
+});
 $("chat-clear").onclick = () => {
   if (!confirm("确定清空本书整段写手聊天？对话、摘要、待发引用和等待中的回复都将清除。已保存的稿件版本仍可查看。")) return;
   return task("清空本书聊天……", async () => {
@@ -560,8 +579,10 @@ function revisionInstruction() {
 async function prepareWriting(operation, data, label, viewOnly=false) {
   requireCleanDraft();
   requireAppliedProfiles(["writer"]);
-  Object.assign(data, {use_chat:$("use-chat").checked, epoch:conversation().epoch, refs:pendingRefs});
-  const preview = await action("write-preview", {...data, operation});
+  const generating = operation === "generate";
+  const useChat = $(generating ? "use-chat" : "revision-use-chat").checked;
+  Object.assign(data, {use_chat:useChat, epoch:conversation().epoch, refs:useChat ? [...pendingRefs] : []});
+  const preview = await action(generating ? "write-preview" : "revision-preview", {...data, operation});
   showPreview(preview, label, viewOnly ? null : () => task("写手正在写作……", async () => {
     await writeThenReview(operation, {...data, token:preview.token});
     switchPanel("body");
@@ -1264,20 +1285,22 @@ $("review").onclick = () => task("正在独立审稿……", async () => {
   await keepEdits(active, draft.id);
   status("当前版本审稿已完成。");
 });
-$("revise").onclick = () => task("核对全文改稿任务……", async () => {
-  requireCleanDraft();
-  requireAppliedProfiles(["writer"]);
+function prepareRevision(selection, viewOnly=false) {
   const instruction = revisionInstruction();
-  if (!instruction.trim()) throw Error("请勾选问题或填写改稿指令。");
-  await prepareWriting("revise", {number:active, version:draft.id, instruction}, "修改第 " + active + " 章全文 · 底稿 #" + draft.id);
-});
+  if (!viewOnly && !instruction.trim()) throw Error("请勾选问题或填写改稿指令。");
+  const data = {number:active, version:draft.id, instruction};
+  if (selection) data.selection = selection;
+  const label = selection ? "改写第 " + active + " 章选段" : "修改第 " + active + " 章全文";
+  return prepareWriting(selection ? "selection" : "revise", data, label + " · 底稿 #" + draft.id, viewOnly);
+}
+$("revision-preview").onmousedown = event => event.preventDefault();
+$("revision-preview").onclick = () => task("读取本次改稿参考……", () => prepareRevision(selectedReference(), true));
+$("revise").onclick = () => task("核对全文改稿任务……", () => prepareRevision(null));
 $("revise-selection").onmousedown = event => event.preventDefault();
-$("revise-selection").onclick = () => task("核对改稿选段……", async () => {
-  requireCleanDraft();
-  const selection = selectedReference(), instruction = revisionInstruction();
+$("revise-selection").onclick = () => task("核对改稿选段……", () => {
+  const selection = selectedReference();
   if (!selection) throw Error("请在正文中选中要改写的文字。");
-  await prepareWriting("selection", {number:active, version:draft.id, instruction, selection},
-    "改写第 " + active + " 章选段 · 底稿 #" + draft.id);
+  return prepareRevision(selection);
 });
 $("approve").onclick = () => task("写入定稿……", async () => {
   requireCleanDraft();

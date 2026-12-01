@@ -114,7 +114,7 @@ def validate_project(value):
     try:
         if not isinstance(value, dict) or value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] != 1:
             raise ValueError("unsupported format")
-        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona", "writer_chat"}:
+        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
             raise ValueError("unexpected fields")
         name = text(value["name"], 120).strip()
         if not name:
@@ -123,6 +123,7 @@ def validate_project(value):
         text(value["style"], 12000)
         text(value.get("review_requirements", ""), 12000)
         text(value.get("commentator_persona", ""), 12000)
+        text(value.get("chat_style", ""), 4000)
         if type(value.get("auto_review", True)) is not bool:
             raise ValueError("invalid auto review")
         comment = value.get("commentary")
@@ -293,6 +294,7 @@ class ProjectStore:
                                 draft[key] = json.dumps(draft[key], ensure_ascii=False)
                         db.execute("INSERT INTO drafts(id,chapter,body,notes,report,writing_basis,approved,created) VALUES (:id,:chapter,:body,:notes,:report,:writing_basis,:approved,:created)", draft)
                     db.executemany("INSERT INTO settings VALUES (?,?)", [("rules", content["rules"]), ("style", content["style"]), ("review_requirements", content.get("review_requirements", "")),
+                        ("chat_style", content.get("chat_style", "")),
                         ("writer_chat", writer_chat.encoded(content.get("writer_chat", writer_chat.empty()))),
                         ("commentary", json.dumps(content.get("commentary"), ensure_ascii=False)),
                         ("auto_review", json.dumps(content.get("auto_review", True))),

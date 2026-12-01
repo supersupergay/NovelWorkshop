@@ -45,6 +45,39 @@ class WriterChatTests(unittest.TestCase):
         preview = self.act("chat-preview", **data)
         return self.act("chat-send", token=preview["token"], **data)["turns"][-1]
 
+    def test_personalization_is_project_scoped_and_only_used_in_chat(self):
+        self.card(3)
+        old = self.manuscript(3, "原稿。")
+        request = dict(epoch=0, question="讨论离席", number=3)
+        first = self.act("chat-preview", **request)
+        style = "先给结论，每次只提两个备选。"
+        self.act("chat-style", style=style)
+        with self.assertRaisesRegex(novel.AppError, "已变化"):
+            self.act("chat-send", token=first["token"], **request)
+        self.send("讨论离席", 3)
+        self.assertEqual(self.calls[-1][2]["chat_style"], style)
+        for op in ("generate", "revise", "selection"):
+            data = dict(number=3, use_chat=True)
+            if op != "generate":
+                data.update(version=old, instruction="只铺垫")
+            if op == "selection":
+                data["selection"] = dict(kind="selection", chapter=3, version=old, start=0, text="原稿。")
+            route = "write-preview" if op == "generate" else "revision-preview"
+            preview = self.act(route, operation=op, **data)
+            self.assertNotIn(style, json.dumps(preview, ensure_ascii=False))
+            self.act(op, token=preview["token"], **data)
+            self.assertEqual(self.calls[-1][2], preview["payload"])
+        self.act("chat-clear", confirmed=True, epoch=0)
+        self.assertEqual(novel.Workshop(self.directory).state("main")["chat_style"], style)
+        snapshot = self.app.backup("main")
+        restored = self.act("import-project", content=snapshot)["project"]
+        self.assertEqual(self.app.state(restored)["chat_style"], style)
+        del snapshot["chat_style"]
+        legacy = self.act("import-project", content=snapshot)["project"]
+        self.assertEqual(self.app.state(legacy)["chat_style"], "")
+        self.act("chat-style", style="")
+        self.assertNotIn("chat_style", self.act("chat-preview", **{**request, "epoch":1})["payload"])
+
     def test_blank_chat_and_explicit_old_drafts_and_card(self):
         self.send("还没建章节，讨论视角。")
         refs = []
