@@ -586,10 +586,10 @@ class Workshop:
                     self.settings[role]["key"] = ""
                     return self.profile_state(self.settings[role])
                 profile = dict(self.settings[role])
-            result = call_model(profile, role, '连接测试。请将收到的文字逐字放入字段 body。',
-                                {"text": "ping"}, WRITE_SCHEMA, test=True)
-            if result["body"].strip().lower() != "ping":
-                raise AppError("服务可以连接，但没有按要求返回测试内容。请核对模型 ID。")
+            result = call_model(profile, role, '连接测试。请按要求返回 JSON，在 body 字段中填写一句简短的确认文字。',
+                                {"task": "确认可以回复。"}, WRITE_SCHEMA, test=True)
+            if not result["body"].strip():
+                raise AppError("已连接到模型服务，但返回的测试文本为空。")
             return {"tested": True, "endpoint": endpoint(profile)}
         if action == "save-directory":
             directory = clean_text(data.get("directory"), "保存目录", 2000, True)

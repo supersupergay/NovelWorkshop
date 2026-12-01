@@ -155,8 +155,6 @@ class WorkshopTests(unittest.TestCase):
                 requests.append((self.path, dict(self.headers), body))
                 if self.path == "/writer/chat/completions":
                     manuscript = {"body": "第一段正文。"}
-                    if "ping" in body["messages"][1]["content"]:
-                        manuscript = {"body": "ping"}
                     response = {"choices": [{"finish_reason": "stop", "message": {
                         "content": "```json\n" + json.dumps(manuscript) + "\n```"}}]}
                 elif self.path == "/reviewer/messages":
@@ -263,6 +261,21 @@ class WorkshopTests(unittest.TestCase):
             providers.parse_result('{"issues":[{"kind":"bad"}],"notes":""}', novel.REVIEW_SCHEMA)
         with self.assertRaisesRegex(novel.AppError, "未完整"):
             providers.extract_text("chat", {"choices":[{"finish_reason":"length", "message":{"content":"{}"}}]})
+
+    def test_gemini_connection_accepts_nonempty_structured_reply(self):
+        self.action("settings", role="writer", provider="gemini", model="test-model", base="", key="test-key")
+        def reply(content, finish="stop"):
+            return {"choices": [{"finish_reason": finish, "message": {"content": content}}]}
+        with patch.object(providers, "request_json", side_effect=[
+            reply('{"body":"连接成功。"}'), reply('{"body":"  "}'), reply('{"message":"pong"}'),
+            reply('{"body":"连接成功。"}', "length"),
+        ]) as request:
+            self.assertTrue(self.action("test-provider", role="writer")["tested"])
+            self.assertEqual(request.call_args.args[0],
+                             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+            for error in ("测试文本为空", "字段", "未完整"):
+                with self.assertRaisesRegex(novel.AppError, error):
+                    self.action("test-provider", role="writer")
 
     def test_deepseek_only_endpoint_and_no_fallback(self):
         self.action("settings", role="writer", provider="deepseek", model="test-model",
