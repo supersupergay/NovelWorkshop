@@ -14,10 +14,13 @@ header{background:#223f35;color:#fdf8e9;padding:20px clamp(16px,4vw,60px);displa
 h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:.09em}h2{font-size:21px}h3{font-size:16px}
 header p{font-size:13px;color:#d6e3d7}.toolbar,.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 button,.button{font:inherit;font-size:14px;cursor:pointer;color:var(--green);border:1px solid #bfcbbf;border-radius:6px;padding:6px 12px;background:#f9faf4;text-decoration:none;white-space:nowrap}
+button.ref-button{font-size:12px;line-height:1.5;padding:2px 7px;min-height:24px}
 button:hover,.button:hover{background:var(--soft)}button:disabled{cursor:default;opacity:.52}
 button.primary{background:var(--green);color:white;border-color:var(--green)}button.primary:hover{background:#2d6050}
 header button,header .button{background:#304f43;color:#fff;border-color:#6e887c}header button:hover,header .button:hover{background:#3f6254}
 main{max-width:1520px;margin:auto;padding:18px clamp(12px,3vw,42px) 42px}
+#status,#work-status{font-size:13px;line-height:1.5}
+#chat-status,#autosave-state{font-size:12px;line-height:1.5}
 #status{padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#eeebe0;margin-bottom:12px;min-height:40px}
 #status[data-tone="error"]{background:#f8e7dc;color:#772e1b}
 .box{background:var(--white);border:1px solid var(--line);border-radius:9px;padding:15px;margin-bottom:12px;min-width:0}
@@ -40,7 +43,7 @@ input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left
 #version{width:auto;max-width:100%}.divider{border-top:1px solid var(--line);margin:12px 0}
 @media(max-width:900px){.desk{grid-template-columns:1fr}}
 @media(max-width:630px){.grid,.provider-grid{grid-template-columns:1fr}#chapters{max-height:170px}.card-grid{grid-template-columns:85px minmax(0,1fr)}}
-#work-status{padding:8px 10px;margin-bottom:8px;background:var(--soft);border-radius:5px;white-space:pre-wrap}#commentary-body{white-space:pre-wrap;line-height:1.9}dialog{border:1px solid var(--line);border-radius:10px;padding:24px;max-width:440px;width:90%;background:var(--white)}dialog::backdrop{background:#152b2466}
+#work-status{padding:8px 10px;margin:12px 0 8px;background:var(--soft);border-radius:5px;white-space:pre-wrap}#commentary-body{white-space:pre-wrap;line-height:1.9}dialog{border:1px solid var(--line);border-radius:10px;padding:24px;max-width:440px;width:90%;background:var(--white)}dialog::backdrop{background:#152b2466}
 [hidden]{display:none!important}.discussion-turn{margin:12px 0;padding:12px;border-left:3px solid #9baa9c;background:#f5f4ed;white-space:pre-wrap;overflow-wrap:anywhere}.discussion-turn.user{border-color:#457462;background:#e8f0e8}.locate{padding:1px 7px;margin-left:6px;font-size:12px}#body::selection{background:#ffe0a4;color:#222}#commentary-body{overflow-wrap:anywhere}
 
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -56,6 +59,43 @@ input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left
 [data-theme="night"] .quote,[data-theme="night"] .discussion-turn{background:#27332c}
 [data-theme="night"] .discussion-turn.user{background:#2a3d31}
 [data-theme="night"] dialog{color:var(--ink)}
+main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
+.grid{grid-template-columns:minmax(250px,27fr) minmax(0,73fr);gap:14px}
+.desk{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+#project-settings:not([open]),#config:not([open]){padding-block:7px;margin-bottom:6px}
+.writing-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.writing-fields details{min-width:0;border-top:1px solid var(--line);padding-top:8px}
+.writing-fields textarea{display:block;margin-bottom:8px}
+#writer-panel{position:sticky;top:10px;height:clamp(460px,75vh,900px);min-height:360px;display:flex;flex-direction:column;resize:vertical;overflow:auto}
+#review-panel{max-height:80vh;overflow-y:auto;scrollbar-gutter:stable}
+#writer-panel > :not(#chat-log){flex-shrink:0}
+.chat-composer{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+#status,#work-status,#chat-status,#chat-refs button{overflow-wrap:anywhere}
+#chat-status{min-width:0;max-height:3.3em;overflow:auto}
+#chat-refs button{max-width:100%}
+#chat-refs:empty,#chat-status:empty{display:none}
+#chat-send{margin-inline-start:auto}
+#ref-dialog[open]{display:grid;gap:14px;max-height:90vh;overflow:auto}
+#ref-dialog label{display:grid;gap:5px;min-width:0}
+#ref-dialog select{min-width:0}
+@media(max-width:700px){.writing-fields{grid-template-columns:minmax(0,1fr)}}
+#chat-log{flex:1;overflow:auto;min-height:60px;overscroll-behavior:contain;border-block:1px solid var(--line);margin:8px 0}
+.chat-turn{padding:10px;margin:10px 0;background:var(--paper);border-radius:6px;overflow-wrap:anywhere}
+.chat-turn.user{background:var(--soft);margin-left:16px}.chat-turn p,.reference-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-turn details{font-size:13px;margin-top:5px}
+.chat-turn .ref-button{display:block;margin-top:5px}
+#chat-refs{max-height:100px;overflow:auto;padding:4px}#chat-refs button{white-space:normal;text-align:left}
+#chat-model{max-width:55%;overflow-wrap:anywhere}#chat-input{min-height:64px;max-height:22vh}
+.chapter-picker,.chat-menu{position:relative}.popover{position:absolute;z-index:2;min-width:230px;max-width:90vw;background:var(--white);padding:12px;border:1px solid var(--line);border-radius:6px;box-shadow:0 4px 16px #16291d22}
+.chat-menu .popover{right:0;display:grid;gap:6px}.chapter-picker summary{overflow-wrap:anywhere}#chapters{max-height:38vh}
+#card-editor{border-top:1px solid var(--line);padding-top:8px}#panel-switch{display:none}
+#input-preview{max-width:760px;max-height:88vh;overflow:auto}#preview-content{max-height:52vh;overflow:auto}
+#body{height:clamp(280px,52vh,700px);min-height:220px}
+@media(min-width:961px){.desk{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}}
+@media(max-width:960px){#panel-switch{display:flex;margin:8px 0}.grid,.desk{display:block}
+#workspace[data-panel="chat"] #chapter-work,#workspace[data-panel="body"] #writer-panel,#workspace[data-panel="review"] #writer-panel,
+#workspace[data-panel="body"] #review-panel,#workspace[data-panel="review"] #body-panel{display:none}
+#writer-panel{position:static;height:70vh}}
 </style>
 </head>
 <body>
@@ -65,55 +105,73 @@ input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left
 </header>
 <main>
   <div id="status" role="status" aria-live="polite">正在加载……</div>
-  <section class="box">
-    <div class="row"><h2>项目</h2><span class="hint">本地保存 · 独立管理每本小说</span></div>
-    <label>当前项目<select id="project-select"></select></label>
-    <div class="actions" style="margin-top:10px">
-      <button id="project-save" class="primary">保存项目到本地</button>
-      <button id="project-open">从本地读取项目</button>
-      <button id="project-rename">重命名项目</button>
-      <button id="project-delete">删除当前项目</button>
-      <input id="project-file" type="file" accept=".novelproj,.json" hidden>
+  <details class="box" id="project-settings">
+    <summary>项目 · <span id="project-tag"></span></summary>
+    <div>
+      <label>当前项目<select id="project-select"></select></label>
+      <div class="actions" style="margin-top:10px">
+        <button id="project-save" class="primary">保存项目到本地</button>
+        <button id="project-open">从本地读取项目</button>
+        <button id="project-rename">重命名项目</button>
+        <button id="project-delete">删除当前项目</button>
+        <input id="project-file" type="file" accept=".novelproj,.json" hidden>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button id="project-new">新建项目</button>
+      </div>
+      <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
+      <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
+      <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
     </div>
-    <div class="actions" style="margin-top:10px">
-
-      <button id="project-new">新建项目</button>
-    </div>
-    <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
-    <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份。</p><p class="hint" id="directory-state"></p>
-    <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
-  </section>
+  </details>
   <details class="box" id="config">
     <summary>模型与 API 设置</summary>
     <p class="hint">可使用国内 API、本机或内网模型。填写服务商的 API 接口地址，获取模型后选择并应用。所有请求直连所填地址；程序无需额外账号或第三方验证。密钥只在本次运行期间保留。</p>
     <div class="provider-grid" id="profiles"></div>
   </details>
-  <details class="box">
-    <summary>故事规则</summary>
-    <div><textarea id="rules" aria-label="故事规则" placeholder="世界规则、叙事视角、硬性约束……"></textarea></div>
-    <button id="save-rules">保存规则</button>
+  <details class="box" id="writing-settings" open>
+    <summary>写作设置</summary>
+    <div class="writing-fields">
+      <details open>
+        <summary>故事规则</summary>
+        <div><textarea id="rules" aria-label="故事规则" placeholder="世界规则、叙事视角、硬性约束……"></textarea></div>
+        <button id="save-rules">保存规则</button>
+      </details>
+      <details open>
+        <summary>写手的写作风格</summary>
+        <div><textarea id="style" maxlength="12000" aria-label="写作风格" placeholder="例如：第一人称，语言克制，短句为主；通过动作和对话表现情绪，少用比喻；节奏缓慢，保留人物的犹疑。"></textarea></div>
+        <button id="save-style">保存写作风格</button>
+        <p class="hint">按项目保存；生成正文和修改稿件都会使用。留空则采用默认叙述。</p>
+      </details>
+      <details open>
+        <summary>审稿要求</summary>
+        <div><textarea id="review_requirements" maxlength="12000" aria-label="审稿要求" placeholder="补充你希望特别检查的内容，例如：避免角色过早解释主题，关注视角越界和重复表达。"></textarea></div>
+        <button id="save-review-requirements">保存审稿要求</button>
+        <p class="hint">默认审查章内逻辑、疑似 AI 痕迹和行文节奏；这里的要求会额外加入每次审稿。</p>
+      </details>
+    </div>
   </details>
-  <details class="box" open>
-    <summary>写手的写作风格</summary>
-    <div><textarea id="style" maxlength="12000" aria-label="写作风格" placeholder="例如：第一人称，语言克制，短句为主；通过动作和对话表现情绪，少用比喻；节奏缓慢，保留人物的犹疑。"></textarea></div>
-    <button id="save-style">保存写作风格</button>
-    <p class="hint">按项目保存；生成正文和修改稿件都会使用。留空则采用默认叙述。</p>
-  </details>
-  <details class="box" open>
-    <summary>审稿要求</summary>
-    <div><textarea id="review_requirements" maxlength="12000" aria-label="审稿要求" placeholder="补充你希望特别检查的内容，例如：避免角色过早解释主题，关注视角越界和重复表达。"></textarea></div>
-    <button id="save-review-requirements">保存审稿要求</button>
-    <p class="hint">默认审查章内逻辑、疑似 AI 痕迹和行文节奏；这里的要求会额外加入每次审稿。</p>
-  </details>
-  <div class="grid">
-    <aside class="box">
-      <div class="row"><h2>章节</h2><span id="project-tag" class="badge"></span></div>
-      <div id="chapters" aria-label="章节列表"></div>
-      <button id="new-card">新建章节</button>
+  <nav id="panel-switch" class="actions" aria-label="工作面板"><button id="tab-chat">写手聊天</button><button id="tab-body">正文</button><button id="tab-review">章节审稿</button></nav>
+  <div class="grid" id="workspace" data-panel="body">
+    <aside class="box" id="writer-panel">
+      <div class="row"><h2>写手聊天</h2><span id="chat-model" class="hint"></span>
+        <details class="chat-menu" id="chat-menu"><summary aria-label="聊天菜单">···</summary><div class="popover"><button id="personalize">个性化</button><button id="chat-clear">清空聊天并重来</button></div></details></div>
+      <p class="hint">全书共用</p>
+      <div id="chat-log" role="log" aria-label="全书写手聊天"></div>
+      <div class="chat-composer">
+        <div id="chat-refs" class="actions"></div>
+        <textarea id="chat-input" aria-label="给写手的消息" maxlength="12000" placeholder="和写手讨论，输入 @ 引用章节或版本"></textarea>
+        <div class="actions"><button id="chat-add">＋ 添加参考</button><button id="chat-preview" title="发送前核对问题、引用资料、相关对话和预计输入量">查看本轮输入</button><button id="chat-send" class="primary">发送</button></div>
+        <p id="chat-status" class="hint" role="status"></p>
+      </div>
     </aside>
-    <div>
+    <div id="chapter-work">
       <section class="box">
-        <div class="row"><h2>章节卡</h2><span class="hint">设定这章要发生的事</span></div>
+        <div class="row"><details class="chapter-picker" id="chapter-picker"><summary>当前章节 · <span id="current-chapter"></span></summary>
+          <div class="popover"><input id="chapter-search" type="search" aria-label="搜索章号或标题" placeholder="搜索章号或标题"><div id="chapters" aria-label="章节列表"></div><button id="new-card">新建章节</button></div></details>
+          <div class="actions"><button id="prev-chapter">上一章</button><button id="next-chapter">下一章</button></div>
+          <div class="actions"><button id="chat-card">和写手聊这章</button><button id="save-card">保存章节卡</button></div></div>
+        <details id="card-editor"><summary>章节卡</summary>
         <div class="card-grid">
           <label>章号<input id="number" type="number" min="1" max="999999999" step="1"></label>
           <label>标题<input id="title" maxlength="200"></label>
@@ -124,24 +182,31 @@ input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left
           <label>人物、地点、伏笔标签<input id="tags" maxlength="1000" placeholder="用逗号分隔"></label>
           <label>必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9"></label>
         </div>
-        <div class="actions" style="margin-top:10px"><button id="save-card">保存章节卡</button><button id="generate" class="primary">生成正文</button></div>
+        </details>
       </section>
       <div class="desk">
-        <section class="box">
+        <section class="box" id="body-panel">
           <div class="row"><h2>正文</h2><select id="version" aria-label="稿件版本"></select></div>
+          <div class="actions"><button id="chat-version">引用当前版本</button><button id="chat-selection">引用选中文字</button></div>
           <div id="work-status" role="status" aria-live="polite">写手与审稿待命</div>
           <label for="body">可编辑正文</label>
           <textarea id="body" maxlength="80000" placeholder="生成草稿，或在这里粘贴、编辑自己的正文。"></textarea>
+          <label><input id="use-chat" type="checkbox" checked> 本次参考聊天</label>
+          <div class="actions">
+            <button id="write-preview" title="查看生成当前章节正文时会使用的资料">查看本次写作参考</button>
+            <button id="generate" class="primary">生成正文</button>
+          </div>
           <label style="margin:8px 0"><input id="auto-review" type="checkbox" checked> 自动审查：生成或改稿后先显示正文，再自动审查</label>
           <div class="actions"><button id="manual">保存为新版本</button><button id="review">审查当前版本</button></div>
           <p class="hint" id="draft-state"></p>
         </section>
-        <section class="box">
-          <div class="row"><h2>章节审稿</h2><span id="review-state" class="badge"></span></div>
+        <section class="box" id="review-panel" aria-labelledby="review-heading" tabindex="0">
+          <div class="row"><h2 id="review-heading">章节审稿</h2><span id="review-state" class="badge"></span></div>
           <div id="issues"></div>
           <label for="instruction">改稿指令</label>
           <textarea id="instruction" maxlength="10000" placeholder="勾选希望写手处理的问题，也可直接补充要求。"></textarea>
-          <button id="revise">按选中问题改稿</button>
+          <label><input id="revision-use-chat" type="checkbox" checked> 本次参考聊天</label>
+          <div class="actions"><button id="revision-preview">查看本次改稿参考</button><button id="revise">整章改稿</button><button id="revise-selection">只改选中文字</button></div>
           <div class="divider"></div>
           <label for="notes">定稿台账</label>
           <p class="hint">确认人物知情、事件和伏笔变更。后续章节会引用这里的记录。</p>
@@ -166,6 +231,14 @@ input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left
     </div>
   </section>
 </main>
+<dialog id="personalize-dialog" aria-labelledby="personalize-title"><h2 id="personalize-title">个性化</h2>
+<label for="chat-style">本书的写手聊天风格</label><textarea id="chat-style" maxlength="4000" rows="5" placeholder="例如：先给我结论，再给两个可选方向。"></textarea>
+<p class="hint">只用于写手聊天。留空使用默认风格。</p>
+<div class="actions"><button id="save-chat-style" class="primary">保存</button><button id="cancel-chat-style">取消</button></div></dialog>
+<dialog id="ref-dialog"><h2>添加参考</h2><label>资料类型<select id="ref-kind"><option value="draft">正文与历史版本</option><option value="card">章节卡</option><option value="rules">故事规则</option><option value="style">写作风格</option><option value="message">历史聊天</option></select></label>
+<label id="ref-chapter-label">章节<select id="ref-chapter"></select></label><label id="ref-version-label">稿件版本<select id="ref-version"></select></label>
+<label id="ref-message-label">消息<select id="ref-message"></select></label><div class="actions"><button id="ref-confirm">加入待发参考</button><button id="ref-close">关闭</button></div></dialog>
+<dialog id="input-preview"><h2>本次参考</h2><p id="preview-meta"></p><div id="preview-content"></div><div class="actions"><button id="preview-confirm" class="primary">确认</button><button id="preview-close">关闭</button></div></dialog>
 <dialog id="new-project-dialog"><h2>新建项目</h2><label>项目名称<input id="project-name" maxlength="120"></label><div class="actions" style="margin-top:12px"><button id="create-project" class="primary">创建项目</button><button id="cancel-project">取消</button></div></dialog>
 <dialog id="rename-project-dialog"><h2>重命名项目</h2><label>项目名称<input id="rename-project-name" maxlength="120"></label><div class="actions" style="margin-top:12px"><button id="confirm-rename" class="primary">保存名称</button><button id="cancel-rename">取消</button></div></dialog>
 <script>
@@ -179,17 +252,394 @@ const roles = {writer:"写手", reviewer:"审稿", commentator:"定稿评论"};
 const applied = {};
 const buttonIds = ["project-rename", "confirm-rename", "cancel-rename", "save-rules", "new-card", "save-card",
   "generate", "manual", "review", "revise", "approve", "save-style", "project-new", "project-delete", "project-save", "project-open", "save-review-requirements", "apply-directory", "comment", "create-project", "cancel-project", "save-commentator-persona", "send-comment-reply", "delete-comment"];
-function status(message, error = false) {
-  $("status").textContent = message;
-  $("status").dataset.tone = error ? "error" : "normal";
-  $("work-status").textContent = message;
+let statusVersion = 0, awayVersion = null, refreshProgress = null;
+let foregroundProgress = null;
+const replyPendingText = "写手正在回复...";
+let latestStatus = {message:"正在加载……", error:false};
+function statusText(message) {
+  return message.trimEnd().replace(/。+$|(?<!\.)\.$/u, "");
 }
+function renderStatus() {
+  const waiting = pendingRequests.get(project)?.replying;
+  const message = waiting && !latestStatus.error ? replyPendingText : latestStatus.message;
+  $("status").textContent = message;
+  $("work-status").textContent = latestStatus.error ? message : foregroundProgress || message;
+  $("status").dataset.tone = latestStatus.error ? "error" : "normal";
+}
+function status(message, error = false) {
+  statusVersion++;
+  latestStatus = {message:statusText(message), error};
+  if (foregroundProgress !== null && !error) foregroundProgress = latestStatus.message;
+  renderStatus();
+}
+function clearPreviousError() {
+  if ($("status").dataset.tone === "error") status("就绪。");
+}
+for (const event of ["click","input","change"]) document.addEventListener(event, clearPreviousError, true);
+function markAway() {
+  if (awayVersion === null) awayVersion = statusVersion;
+}
+function resumeStatus() {
+  if (document.hidden) return;
+  if (awayVersion === statusVersion) clearPreviousError();
+  awayVersion = null;
+  if (refreshProgress) void refreshProgress();
+}
+document.addEventListener("visibilitychange", () => document.hidden ? markAway() : resumeStatus());
+window.addEventListener("blur", markAway);
+window.addEventListener("focus", resumeStatus);
+window.addEventListener("pagehide", markAway);
+window.addEventListener("pageshow", resumeStatus);
 function el(tag, value, className) {
   const element = document.createElement(tag);
   if (value !== undefined) element.textContent = value;
   if (className) element.className = className;
   return element;
 }
+let pendingRefs = [], displayedProject, displayedEpoch, chatRequest = null, refRequest = 0;
+let previewAction = null;
+const composers = new Map(), pendingRequests = new Map();
+let renderedChat = null;
+const panelScroll = {};
+const conversation = () => state.writer_chat || {epoch:0, turns:[]};
+function switchPanel(panel) {
+  const workspace = $("workspace"), old = workspace.dataset.panel;
+  if (panel === old) return;
+  panelScroll[old] = window.scrollY || 0;
+  workspace.dataset.panel = panel;
+  if (window.matchMedia?.("(max-width:960px)").matches)
+    window.scrollTo(0, panelScroll[panel] ?? Math.min(window.scrollY, workspace.offsetTop));
+}
+for (const panel of ["chat","body","review"]) $("tab-" + panel).onclick = () => switchPanel(panel);
+function paintNavigation(chapter) {
+  $("current-chapter").textContent = chapter ? "第 " + chapter.number + " 章 · " + chapter.title : "新章节";
+  $("card-editor").open = !chapter;
+  $("chapter-search").value = "";
+}
+function navigateChapter(number) {
+  if (number == null || !canNavigate()) return;
+  return task("读取章节……", async () => {
+    await load(number);
+    $("chapter-picker").open = false;
+    status("已打开" + $("current-chapter").textContent);
+  });
+}
+function adjacent(delta) {
+  if (!state.chapters) return null;
+  const index = state.chapters.findIndex(c => c.number === active);
+  return state.chapters[index + delta]?.number;
+}
+$("prev-chapter").onclick = () => navigateChapter(adjacent(-1));
+$("next-chapter").onclick = () => navigateChapter(adjacent(1));
+$("chapter-search").oninput = () => {
+  const query = $("chapter-search").value.trim().toLowerCase();
+  for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query);
+};
+function refLabel(ref) {
+  return [ref.chapter ? "第 " + ref.chapter + " 章" : "", ref.version ? "稿件 #" + ref.version : "",
+    ref.label || {draft:"全文", selection:"选段", card:"章节卡", rules:"故事规则", style:"写作风格",
+      issue:"审稿意见", message:"历史聊天"}[ref.kind]].filter(Boolean).join(" · ");
+}
+function messageReference(turn, side) {
+  return {kind:"message", turn, side, chapter:conversation().turns[turn-1].chapter,
+    label:"第 " + turn + " 轮 · " + (side === "reply" ? "写手" : "作者")};
+}
+function paintPending() {
+  $("chat-refs").replaceChildren();
+  for (const [idx, ref] of pendingRefs.entries()) {
+    const chip = el("button", refLabel(ref) + " ×");
+    chip.title = (ref.text || ref.issue?.draft_quote || refLabel(ref)) + "（点击移除）";
+    chip.onclick = () => { pendingRefs.splice(idx, 1); paintPending(); };
+    chip.disabled = Boolean(chatRequest);
+    $("chat-refs").append(chip);
+  }
+}
+function addRef(ref, label) {
+  if (chatRequest) return;
+  if (label) ref.label = label;
+  if (!pendingRefs.some(old => JSON.stringify(old) === JSON.stringify(ref))) pendingRefs.push(ref);
+  paintPending();
+  switchPanel("chat");
+  $("chat-input").focus();
+}
+function selectedReference() {
+  const area = $("body");
+  if (!draft || draftChanged() || area.selectionStart === area.selectionEnd) return null;
+  // Textareas normalize Windows line endings and count UTF-16 units. Store the
+  // selected range against the immutable original, in Unicode code points.
+  let visible = 0, position = 0, start = null, pieces = [];
+  for (const [piece] of draft.body.matchAll(/\r\n|[\s\S]/gu)) {
+    if (visible >= area.selectionEnd) break;
+    if (visible >= area.selectionStart) {
+      start ??= position;
+      pieces.push(piece);
+    }
+    visible += piece === "\r\n" ? 1 : piece.length;
+    position += piece === "\r\n" ? 2 : 1;
+  }
+  const text = pieces.join("");
+  return text.trim() ? {kind:"selection", chapter:active, version:draft.id, start, text} : null;
+}
+function currentRef(kind) {
+  if (!draft || draftChanged()) { status("请先保存正文为新版本，再引用。", true); return; }
+  const ref = kind === "selection" ? selectedReference() : {kind, chapter:active, version:draft.id};
+  if (!ref) { status("请先在正文中选中要引用的文字。", true); return; }
+  addRef(ref);
+}
+$("chat-version").onclick = () => currentRef("draft");
+$("chat-selection").onmousedown = event => event.preventDefault();
+$("chat-selection").onclick = () => currentRef("selection");
+$("chat-card").onclick = () => {
+  if (cardChanged()) { status("请先保存章节卡再引用。", true); return; }
+  addRef({kind:"card", chapter:active});
+};
+function option(value, title) {
+  const item = el("option", title);
+  item.value = value;
+  return item;
+}
+async function refFields() {
+  const kind = $("ref-kind").value, number = Number($("ref-chapter").value);
+  const sequence = ++refRequest;
+  $("ref-chapter-label").hidden = !["card","draft"].includes(kind);
+  $("ref-version-label").hidden = kind !== "draft";
+  $("ref-message-label").hidden = kind !== "message";
+  $("ref-confirm").disabled = kind === "message" ? !conversation().turns.length : ["draft","card"].includes(kind) && !number;
+  if (kind !== "draft") return;
+  $("ref-confirm").disabled = true;
+  $("ref-version").replaceChildren();
+  if (!number) return;
+  try {
+    const result = await action("chat-versions", {number});
+    if (sequence !== refRequest) return;
+    for (const v of result.versions) $("ref-version").append(option(v, "稿件 #" + v));
+    $("ref-version").value = number === active && draft ? draft.id : result.versions[0] || "";
+    $("ref-confirm").disabled = !result.versions.length;
+  } catch (error) { status(error.message, true); }
+}
+function openRefs() {
+  $("ref-chapter").replaceChildren(...state.chapters.map(c => option(c.number, "第 " + c.number + " 章 · " + c.title)));
+  $("ref-chapter").value = active ?? state.chapters[0]?.number ?? "";
+  $("ref-message").replaceChildren();
+  conversation().turns.forEach((t, i) => {
+    for (const side of ["question","reply"]) $("ref-message").append(option((i+1) + "/" + side,
+      (t.chapter ? "第 " + t.chapter + " 章 · " : "") + "第 " + (i+1) + " 轮 · " + (side === "question" ? "作者" : "写手") + " · " + t[side].slice(0,64)));
+  });
+  $("ref-kind").value = state.chapters.length ? "draft" : "rules";
+  $("ref-dialog").showModal();
+  return refFields();
+}
+$("chat-add").onclick = openRefs;
+$("ref-kind").onchange = $("ref-chapter").onchange = refFields;
+$("chat-input").oninput = event => {
+  if (event.data === "@") {
+    const area = $("chat-input"), end = area.selectionStart;
+    area.setRangeText("", end-1, end, "end");
+    openRefs();
+  }
+};
+$("ref-close").onclick = () => $("ref-dialog").close();
+$("ref-confirm").onclick = () => {
+  const kind = $("ref-kind").value, ref = {kind};
+  if (["card","draft"].includes(kind)) ref.chapter = Number($("ref-chapter").value);
+  if (kind === "draft") ref.version = Number($("ref-version").value);
+  if (kind === "message") {
+    const [turn, side] = $("ref-message").value.split("/");
+    Object.assign(ref, messageReference(Number(turn), side));
+  }
+  $("ref-dialog").close();
+  addRef(ref);
+};
+function details(title, content) {
+  const box = el("details"), body = el("div", typeof content === "string" ? content : JSON.stringify(content, null, 2), "reference-text");
+  box.append(el("summary", title), body);
+  return box;
+}
+function paintChat() {
+  const data = conversation(), log = $("chat-log");
+  const switched = displayedProject !== project;
+  if (switched || displayedEpoch !== data.epoch) {
+    if (switched && displayedProject) composers.set(displayedProject, {epoch:displayedEpoch, text:$("chat-input").value, refs:pendingRefs});
+    const old = switched && composers.get(project);
+    pendingRefs = old?.epoch === data.epoch ? old.refs : [];
+    $("chat-input").value = old?.epoch === data.epoch ? old.text : "";
+    $("chat-status").textContent = "";
+    displayedProject = project;
+    displayedEpoch = data.epoch;
+    chatRequest = pendingRequests.get(project);
+    if (chatRequest?.epoch !== data.epoch) {
+      pendingRequests.delete(project);
+      chatRequest = null;
+    }
+    if (chatRequest?.replying) $("chat-status").textContent = replyPendingText;
+    renderStatus();
+    renderedChat = null;
+  }
+  const revision = data.turns.length;
+  if (renderedChat === revision) { paintPending(); return; }
+  renderedChat = revision;
+  const top = log.scrollTop, atEnd = log.scrollHeight - log.clientHeight - top < 12;
+  log.replaceChildren();
+  if (!data.turns.length) log.append(el("p", "可以在这里讨论、试写。正式写作请在正文栏生成，或到章节审稿栏改稿。", "hint"));
+  for (const [index, t] of data.turns.entries()) {
+    for (const side of ["question","reply"]) {
+      const author = side === "question";
+      const bubble = el("article", undefined, "chat-turn" + (author ? " user" : ""));
+      bubble.append(el("strong", author ? "作者" + (t.chapter ? " · 第 " + t.chapter + " 章" : "") : "写手 · " + t.model), el("p", t[side]));
+      if (author) for (const ref of t.refs) bubble.append(ref.text ? details(ref.label, ref.text) : el("span", ref.label, "badge"));
+      if (!author && t.result) bubble.append(el("span", "已保存为稿件 #" + t.result, "badge"));
+      const cite = el("button", "引用", "ref-button");
+      const ref = messageReference(index + 1, side);
+      cite.title = "引用" + ref.label + "的消息";
+      cite.disabled = busy || Boolean(chatRequest);
+      cite.onclick = () => addRef(ref);
+      bubble.append(cite);
+      log.append(bubble);
+    }
+  }
+  log.scrollTop = switched || atEnd ? log.scrollHeight : top;
+  paintPending();
+}
+function showPreview(preview, title, callback, confirmLabel=title) {
+  previewAction = callback;
+  $("preview-meta").textContent = title + " · " + preview.model + " · 预计输入 " + preview.characters + " 字符（额度 " + preview.limit + "）";
+  const p = preview.payload, c = p.context || p, box = $("preview-content");
+  box.replaceChildren();
+  if (p.chat_style) box.append(details("写手聊天风格", p.chat_style));
+  if (p.question) box.append(details("本轮问题", p.question));
+  if (p.current_chapter) box.append(details("当前章节", p.current_chapter));
+  if (p.context) {
+    box.append(details("章节卡、现行规则与写作风格", {章节卡:c.card, 故事规则:c.rules, 写作风格:c.writing_style, 审稿要求:c.review_requirements}));
+    for (const source of c.sources) box.append(details("定稿参考 · " + source.id, source));
+    if (p.previous_draft) box.append(details("本次改稿底稿", p.previous_draft));
+    if (c.replacement_range) box.append(details("替换选段", c.replacement_range.text));
+    if (p.revision_instruction) box.append(details("本次写作要求", p.revision_instruction));
+  }
+  for (const ref of c.references || []) box.append(details("明确引用 · " + ref.label, ref.text));
+  for (const entry of c.discussion || []) box.append(details("相关聊天 · 第 " + entry.turn + " 轮" + (entry.chapter ? " · 第 " + entry.chapter + " 章" : ""), entry));
+  $("preview-confirm").hidden = !callback;
+  $("preview-confirm").textContent = confirmLabel;
+  $("input-preview").showModal();
+}
+$("preview-close").onclick = () => $("input-preview").close();
+$("preview-confirm").onclick = () => {
+  $("input-preview").close();
+  const fn = previewAction;
+  previewAction = null;
+  return fn?.();
+};
+function updateChatButtons() {
+  const locked = busy || !project;
+  for (const id of ["chat-add","chat-send","chat-preview","chat-input"]) $(id).disabled = locked || Boolean(chatRequest);
+  for (const cite of $("chat-log").querySelectorAll("button")) cite.disabled = locked || Boolean(chatRequest);
+  $("personalize").disabled = $("chat-clear").disabled = locked;
+  $("chat-card").disabled = locked || !active;
+  $("chat-version").disabled = $("chat-selection").disabled = locked || !draft;
+  $("revision-preview").disabled = $("revise-selection").disabled = locked || !draft;
+  $("write-preview").disabled = locked || !active;
+  $("prev-chapter").disabled = locked || !adjacent(-1);
+  $("next-chapter").disabled = locked || !adjacent(1);
+}
+async function sendChat(show) {
+  if (busy || chatRequest) return;
+  const data = {epoch:conversation().epoch, count:conversation().turns.length, number:active, version:draft?.id ?? null,
+    question:$("chat-input").value, refs:[...pendingRefs]};
+  const requestedProject = project, ticket = {epoch:data.epoch};
+  const current = () => project === requestedProject && displayedProject === project && ticket === chatRequest;
+  function track() {
+    pendingRequests.set(requestedProject, ticket);
+    chatRequest = ticket;
+    updateChatButtons();
+    paintPending();
+  }
+  function finish() {
+    if (pendingRequests.get(requestedProject) === ticket) pendingRequests.delete(requestedProject);
+    if (ticket === chatRequest) { chatRequest = null; renderStatus(); updateChatButtons(); paintPending(); }
+  }
+  function chatFailed(error) {
+    if (!current()) return;
+    $("chat-status").textContent = "";
+    status(error.message || "写手聊天请求失败。", true);
+  }
+  clearPreviousError();
+  track();
+  async function send(preview) {
+    if (project !== requestedProject || conversation().epoch !== data.epoch) return;
+    track();
+    ticket.replying = true;
+    $("chat-status").textContent = replyPendingText;
+    renderStatus();
+    try {
+      const result = await action("chat-send", {...data, token:preview.token});
+      if (pendingRequests.get(requestedProject) !== ticket) return;
+      if (!current()) {
+        composers.delete(requestedProject);
+        if (displayedProject === requestedProject) { pendingRefs = []; $("chat-input").value = ""; }
+        return;
+      }
+      state.writer_chat = result;
+      pendingRefs = [];
+      $("chat-input").value = "";
+      $("chat-status").textContent = "对话已保存";
+      if (!busy && !latestStatus.error) status("对话已保存");
+      paintChat();
+      $("chat-log").scrollTop = $("chat-log").scrollHeight;
+    } catch (error) { chatFailed(error); }
+    finally { finish(); }
+  }
+  try {
+    requireAppliedProfiles(["writer"]);
+    const preview = await action("chat-preview", data);
+    if (!current()) return;
+    if (show || /全文|整章|全篇/.test(data.question) || data.refs.some(r => r.kind === "draft")) showPreview(preview, "发送给写手", () => send(preview));
+    else await send(preview);
+  } catch (error) { chatFailed(error); }
+  finally { finish(); }
+}
+$("chat-send").onclick = () => sendChat(false);
+$("chat-preview").onclick = () => sendChat(true);
+$("personalize").onclick = () => {
+  $("chat-menu").open = false;
+  $("chat-style").value = state.chat_style || "";
+  $("personalize-dialog").showModal();
+  $("chat-style").focus();
+};
+$("cancel-chat-style").onclick = () => $("personalize-dialog").close();
+$("save-chat-style").onclick = () => task("保存写手聊天风格……", async () => {
+  const result = await action("chat-style", {style:$("chat-style").value});
+  state.chat_style = result.chat_style;
+  $("personalize-dialog").close();
+  status("写手聊天风格已保存。");
+});
+$("chat-clear").onclick = () => {
+  if (!confirm("确定清空本书整段写手聊天？对话、摘要、待发引用和等待中的回复都将清除。已保存的稿件版本仍可查看。")) return;
+  return task("清空本书聊天……", async () => {
+    state.writer_chat = await action("chat-clear", {confirmed:true, epoch:conversation().epoch});
+    paintChat();
+    status("本书写手聊天已清空。");
+  });
+};
+function revisionInstruction() {
+  const picked = [...$("issues").querySelectorAll("input:checked")].map(input =>
+    draft.report.issues[Number(input.dataset.issue)]);
+  return [$("instruction").value, ...picked.map(issue =>
+    "问题：" + issue.reason + "\n草稿位置：" + issue.draft_quote + "\n建议：" + issue.suggestion)].filter(Boolean).join("\n\n");
+}
+async function prepareWriting(operation, data, label, viewOnly=false) {
+  requireCleanDraft();
+  requireAppliedProfiles(["writer"]);
+  const generating = operation === "generate";
+  const useChat = $(generating ? "use-chat" : "revision-use-chat").checked;
+  Object.assign(data, {use_chat:useChat, epoch:conversation().epoch, refs:useChat ? [...pendingRefs] : []});
+  const preview = await action(generating ? "write-preview" : "revision-preview", {...data, operation});
+  showPreview(preview, label, viewOnly ? null : () => task("写手正在写作……", async () => {
+    await writeThenReview(operation, {...data, token:preview.token});
+    switchPanel("body");
+  }), operation === "generate" ? "确认生成新版本" : "确认改稿并保存新版本");
+}
+$("write-preview").onclick = () => task(null, () =>
+  prepareWriting("generate", {number:active}, "生成第 " + active + " 章正文", true));
+
 function cardInput() {
   return {number: Number($("number").value), title: $("title").value, goal: $("goal").value,
     pacing: $("pacing").value, tags: $("tags").value, refs: $("refs").value};
@@ -217,6 +667,7 @@ function updateButtons() {
   $("body").readOnly = busy;
   $("send-comment-reply").disabled = busy || !state.commentary || !state.can_comment || state.commentary_stale || !applied.commentator?.configured;
   $("delete-comment").disabled = busy || !state.commentary;
+  updateChatButtons();
   if (!busy && !project) {
     for (const id of buttonIds) $(id).disabled = !["project-new", "project-open", "create-project", "cancel-project"].includes(id);
   }
@@ -242,13 +693,37 @@ async function task(working, operation) {
   if (busy) return;
   busy = true;
   updateButtons();
-  status(working);
-  const poll = setInterval(async () => {
-    try { const progress = await request("progress"); if (busy && progress.message) $("work-status").textContent = progress.message; } catch {}
-  }, 700);
-  try { await operation(); }
-  catch (error) { status(error.message || "操作失败。", true); }
-  finally { clearInterval(poll); busy = false; updateButtons(); void autosaveTick(); }
+  clearPreviousError();
+  foregroundProgress = working;
+  if (working) status(working);
+  const startVersion = statusVersion;
+  let requestNumber = 0;
+  async function pollProgress() {
+    const version = statusVersion, number = ++requestNumber, owner = project;
+    try {
+      const progress = await request("progress");
+      if (refreshProgress === pollProgress && number === requestNumber && owner === project && version === statusVersion) {
+        foregroundProgress = ["writer","reviewer","commentator"].includes(progress.stage) && progress.message
+          ? statusText(progress.message) : latestStatus.message;
+        renderStatus();
+      }
+    } catch {}
+  }
+  refreshProgress = working ? pollProgress : null;
+  const poll = working ? setInterval(pollProgress, 700) : null;
+  try {
+    await operation();
+    if (working && statusVersion === startVersion) status("就绪。");
+  } catch (error) { status(error.message || "操作失败。", true); }
+  finally {
+    clearInterval(poll);
+    refreshProgress = null;
+    foregroundProgress = null;
+    renderStatus();
+    busy = false;
+    updateButtons();
+    void autosaveTick();
+  }
 }
 async function load(number = null, version = null, start = false) {
   let workspace = null;
@@ -283,20 +758,19 @@ function paint() {
   $("style").value = styleBaseline = state.style;
   $("review_requirements").value = reviewBaseline = state.review_requirements || "";
   $("save-directory").value = state.save_directory;
-  $("directory-state").textContent = "自动保存写入此目录；「保存项目到本地」会在此目录生成完整 .novelproj 文件。";
+  $("directory-state").textContent = project ? "点击「保存项目到本地」将在此目录写入 " + state.project_name + ".novelproj。" : "";
   $("auto-review").checked = state.auto_review !== false;
   $("commentator-persona").value = personaBaseline = state.commentator_persona || "";
   $("comment-reply").value = "";
   paintCommentary();
   const chapter = state.chapters.find(item => item.number === active);
+  paintNavigation(chapter);
   $("chapters").replaceChildren();
   for (const item of state.chapters) {
     const title = "第 " + item.number + " 章 · " + item.title +
       (item.stale ? " 〔待复核〕" : item.canon ? " 〔已定稿〕" : "");
     const button = el("button", title, "chapter" + (item.number === active ? " selected" : ""));
-    button.onclick = () => {
-      if (canNavigate()) task("读取章节……", async () => { await load(item.number); status(title); });
-    };
+    button.onclick = () => navigateChapter(item.number);
     $("chapters").append(button);
   }
   if (!state.chapters.length) $("chapters").append(el("p", "还没有章节。", "hint"));
@@ -314,12 +788,14 @@ function paint() {
   }
   if (draft) $("version").value = draft.id;
   else $("version").append(el("option", "暂无稿件"));
-  $("body").value = bodyBaseline = draft?.body ?? "";
+  $("body").value = draft?.body ?? "";
+  bodyBaseline = $("body").value;
   $("instruction").value = "";
   $("override").checked = false;
   $("notes").value = notesBaseline = draft?.approved ? draft.notes : (draft?.report?.notes ?? "");
   $("draft-state").textContent = draft ? "稿件 #" + draft.id + "。手动修改后请先保存为新版本。" : "";
   paintReview();
+  paintChat();
 }
 function paintReview() {
   const report = draft?.report;
@@ -374,6 +850,10 @@ function paintReview() {
         box.append(link);
       }
     }
+    const discuss = el("button", "引用", "ref-button");
+    discuss.title = "将第 " + (index + 1) + " 条审稿意见引用到写手聊天";
+    discuss.onclick = () => addRef({kind:"issue", chapter:active, version:draft.id, index, issue}, "意见 " + (index + 1));
+    box.append(discuss);
     $("issues").append(box);
   });
 }
@@ -402,6 +882,7 @@ function quoteRanges(text, quote) {
   return ranges;
 }
 function locateQuote(quote) {
+  switchPanel("body");
   const area = $("body"), text = area.value, ranges = quoteRanges(text, quote);
   if (!ranges.length) { status("当前正文找不到这段引文。正文可能已修改，或模型引文不准确；请重新审查。", true); return false; }
   const next = lastLocation?.text === text && lastLocation?.quote === quote ? (lastLocation.index + 1) % ranges.length : 0;
@@ -548,17 +1029,19 @@ async function autosaveTick() {
   try {
     const result = await action("autosave", {workspace:captureWorkspace()});
     autosaveDue.set(savingProject, Date.now() + AUTOSAVE_MS);
-    $("autosave-state").textContent = result.skipped ? "已由其他页面自动保存，保留最近两份。" : "自动保存完成：" + result.path;
+    $("autosave-state").textContent = statusText(result.skipped ? "已由其他页面自动保存，保留最近两份" : "自动保存完成：" + result.path + (result.notice ? "。" + result.notice : ""));
   } catch (error) {
     // A failed save never causes a write/review retry or removes editor content.
     autosaveDue.set(savingProject, Date.now() + 60000);
-    $("autosave-state").textContent = "自动保存失败：" + error.message + " 一分钟后重试。";
+    $("autosave-state").textContent = "自动保存失败：" + error.message + " 一分钟后重试";
   } finally { busy = false; updateButtons(); }
 }
 setInterval(autosaveTick, 1000);
 $("new-card").onclick = () => {
   if (canNavigate()) task("打开空白章节卡……", async () => {
     await load();
+    $("chapter-picker").open = false;
+    $("card-editor").open = true;
     $("title").focus();
     status("填写并保存新的章节卡。");
   });
@@ -575,6 +1058,7 @@ function buildProfiles() {
       <label>服务商<select id="${role}-provider"></select></label>
       <label>服务商模型列表<select id="${role}-models"><option value="">先获取模型列表，或在下方手动填写</option></select></label>
       <label>模型 ID（可手动填写）<input id="${role}-model" autocomplete="off" placeholder="选择列表中的模型，或粘贴控制台的模型 ID"></label>
+      ${role === "writer" ? '<label>预计输入额度（字符，按模型上下文调整）<input id="writer-limit" type="number" min="1024" max="1000000"></label>' : ""}
       <label>API 地址（自定义项填写完整请求地址）<input id="${role}-base" type="url" spellcheck="false" autocomplete="off"></label>
       <label id="${role}-protocol-label" hidden>完整地址的接口协议<select id="${role}-protocol"><option value="chat">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="messages">Anthropic Messages</option></select></label>
       <label>API 密钥<input id="${role}-key" type="password" autocomplete="off" placeholder="填该服务商的密钥"></label>
@@ -666,9 +1150,14 @@ function clearModels(role) {
 }
 function profileInput(role) {
   return {provider:$(role + "-provider").value, base:$(role + "-base").value.trim(),
-    model:$(role + "-model").value.trim(), protocol:$(role + "-protocol").value};
+    model:$(role + "-model").value.trim(), ...(role === "writer" ? {input_limit:Number($("writer-limit").value)} : {}), protocol:$(role + "-protocol").value};
 }
 function paintProfile(role, profile) {
+  if (role === "writer") {
+    profile.input_limit ??= 52000;
+    $("writer-limit").value = profile.input_limit;
+    $("chat-model").textContent = profile.model || "尚未配置写手";
+  }
   applied[role] = profile;
   for (const field of ["provider", "base", "model", "protocol"]) $(role + "-" + field).value = profile[field] || "chat";
   $(role + "-key").value = "";
@@ -691,11 +1180,17 @@ function captureWorkspace() {
   const value = {active, version:draft?.id ?? null, override:$("override").checked};
   for (const key of ["number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "pacing", "review_requirements"])
     value[key] = $(key).value;
+  value.chat_composer = {epoch: conversation().epoch, text:$("chat-input").value, refs:pendingRefs};
   value.commentator_persona = $("commentator-persona").value;
   value.comment_reply = $("comment-reply").value;
   return value;
 }
 function restoreWorkspace(value) {
+  if (value.chat_composer?.epoch === conversation().epoch) {
+    $("chat-input").value = value.chat_composer.text;
+    pendingRefs = value.chat_composer.refs;
+    paintPending();
+  }
   for (const key of ["number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "pacing", "review_requirements"])
     $(key).value = value[key] ?? "";
   $("override").checked = value.override;
@@ -797,7 +1292,7 @@ $("project-delete").onclick = () => {
 $("project-save").onclick = () => task("保存项目文件……", async () => {
   if ($("save-directory").value.trim() !== state.save_directory) throw Error("请先应用修改后的保存目录。");
   const result = await action("save-project", {workspace:captureWorkspace()});
-  status("项目已保存：" + result.path + "（包含当前未提交的编辑）");
+  status("项目已保存：" + result.path + "（包含当前未提交的编辑）" + (result.notice || ""));
 });
 $("project-open").onclick = () => { if (canNavigate()) $("project-file").click(); };
 $("project-file").onchange = () => {
@@ -836,18 +1331,18 @@ $("save-rules").onclick = () => task("保存规则……", async () => {
 $("save-card").onclick = () => task("保存章节卡……", async () => {
   const input = cardInput();
   if (active === null && state.chapters.some(item => item.number === input.number)) {
-    throw Error("这个章号已存在，请从左侧打开该章编辑。");
+    throw Error("这个章号已存在，请从顶部选择该章编辑。");
   }
   await action("card", input);
   cardBaseline = JSON.stringify(input);
   await keepEdits(input.number, draft?.id ?? null);
   status("章节卡已保存。");
 });
-$("generate").onclick = () => task("写手正在生成正文……", async () => {
+$("generate").onclick = () => task(null, async () => {
   requireCleanDraft();
   requireAppliedProfiles(["writer"]);
   if (active === null) throw Error("请先保存章节卡。");
-  await writeThenReview("generate", {number:active});
+  await prepareWriting("generate", {number:active}, "生成第 " + active + " 章正文");
 });
 $("manual").onclick = () => task("保存正文版本……", async () => {
   if (cardChanged()) throw Error("请先保存章节卡。");
@@ -863,15 +1358,22 @@ $("review").onclick = () => task("正在独立审稿……", async () => {
   await keepEdits(active, draft.id);
   status("当前版本审稿已完成。");
 });
-$("revise").onclick = () => task("写手正在改稿……", async () => {
-  requireCleanDraft();
-  requireAppliedProfiles(["writer"]);
-  const picked = [...$("issues").querySelectorAll("input:checked")].map(input =>
-    draft.report.issues[Number(input.dataset.issue)]);
-  const instruction = [$("instruction").value, ...picked.map(issue =>
-    "问题：" + issue.reason + "\n草稿位置：" + issue.draft_quote + "\n建议：" + issue.suggestion)].filter(Boolean).join("\n\n");
-  if (!instruction.trim()) throw Error("请勾选问题或填写改稿指令。");
-  await writeThenReview("revise", {number:active, version:draft.id, instruction});
+function prepareRevision(selection, viewOnly=false) {
+  const instruction = revisionInstruction();
+  if (!viewOnly && !instruction.trim()) throw Error("请勾选问题或填写改稿指令。");
+  const data = {number:active, version:draft.id, instruction};
+  if (selection) data.selection = selection;
+  const label = selection ? "改写第 " + active + " 章选段" : "修改第 " + active + " 章全文";
+  return prepareWriting(selection ? "selection" : "revise", data, label + " · 底稿 #" + draft.id, viewOnly);
+}
+$("revision-preview").onmousedown = event => event.preventDefault();
+$("revision-preview").onclick = () => task(null, () => prepareRevision(selectedReference(), true));
+$("revise").onclick = () => task(null, () => prepareRevision(null));
+$("revise-selection").onmousedown = event => event.preventDefault();
+$("revise-selection").onclick = () => task(null, () => {
+  const selection = selectedReference();
+  if (!selection) throw Error("请在正文中选中要改写的文字。");
+  return prepareRevision(selection);
 });
 $("approve").onclick = () => task("写入定稿……", async () => {
   requireCleanDraft();

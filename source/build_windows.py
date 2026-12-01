@@ -44,6 +44,7 @@ def app_files():
     script = compile((directory / "novel.py").read_bytes(), "novel.py", "exec")
     return [
         ("interface.html", b"x", (directory / "interface.html").read_bytes()),
+        ("writer_chat.py", b"x", (directory / "writer_chat.py").read_bytes()),
         ("providers.py", b"x", (directory / "providers.py").read_bytes()),
         ("projects.py", b"x", (directory / "projects.py").read_bytes()),
         ("exports.py", b"x", (directory / "exports.py").read_bytes()),

@@ -132,7 +132,7 @@ class WorkshopTests(unittest.TestCase):
         self.assertFalse(profile["has_key"])
         self.assertTrue(self.app.state("main")["settings"]["reviewer"]["has_key"])
         self.assertNotIn("editor-key", json.dumps(self.app.state("main")))
-        self.assertNotIn(b"editor-key", (self.path / "novel.sqlite3").read_bytes())
+        self.assertNotIn(b"editor-key", self.app.paths["main"].read_bytes())
         reopened = novel.Workshop(self.path)
         self.assertEqual(reopened.settings["reviewer"]["model"], "editor")
         self.assertEqual(reopened.settings["reviewer"]["key"], "")
@@ -155,8 +155,6 @@ class WorkshopTests(unittest.TestCase):
                 requests.append((self.path, dict(self.headers), body))
                 if self.path == "/writer/chat/completions":
                     manuscript = {"body": "第一段正文。"}
-                    if "ping" in body["messages"][1]["content"]:
-                        manuscript = {"body": "ping"}
                     response = {"choices": [{"finish_reason": "stop", "message": {
                         "content": "```json\n" + json.dumps(manuscript) + "\n```"}}]}
                 elif self.path == "/reviewer/messages":
@@ -263,6 +261,46 @@ class WorkshopTests(unittest.TestCase):
             providers.parse_result('{"issues":[{"kind":"bad"}],"notes":""}', novel.REVIEW_SCHEMA)
         with self.assertRaisesRegex(novel.AppError, "未完整"):
             providers.extract_text("chat", {"choices":[{"finish_reason":"length", "message":{"content":"{}"}}]})
+
+    def test_google_model_resource_ids_from_list_settings_and_old_profiles(self):
+        fields = dict(provider="gemini", model="models/gemini-example", base="", key="test-key")
+        for role in providers.ROLE_NAMES:
+            result = self.action("settings", role=role, **fields)
+            self.assertEqual(result["model"], "gemini-example")
+        profile = self.app.settings["writer"]
+        with patch.object(providers, "request_json", return_value={"data":[
+            {"id":"models/gemini-example", "name":"models/gemini-example"},
+            {"id":"gemini-example"}, {"id":"models/another", "display_name":"Another model"},
+            {"id":"models/"}]}):
+            self.assertEqual(providers.list_models(profile)["models"], [
+                {"id":"gemini-example", "name":"gemini-example"}, {"id":"another", "name":"Another model"}])
+        old = dict(profile, model="models/gemini-old")
+        with novel.database(self.app.profile_path) as db:
+            db.execute("UPDATE settings SET value=? WHERE key='provider_writer'",
+                       (json.dumps({k:v for k,v in old.items() if k != "key"}),))
+        self.assertEqual(novel.Workshop(self.path).settings["writer"]["model"], "gemini-old")
+        for cfg, expected in ((old, "gemini-old"),
+                              (dict(old, provider="custom_endpoint", base=profile["base"]+"/chat/completions"), "gemini-old"),
+                              (dict(old, provider="custom_chat", base="https://example.org/v1"), "models/gemini-old")):
+            body = providers.request_spec(cfg, "测试", {}, novel.WRITE_SCHEMA, "connection_check", 128)[2]
+            self.assertEqual(body["model"], expected)
+        with self.assertRaisesRegex(novel.AppError, "模型 ID"):
+            self.action("settings", role="writer", **dict(fields, model="models/"))
+
+    def test_gemini_connection_accepts_nonempty_structured_reply(self):
+        self.action("settings", role="writer", provider="gemini", model="test-model", base="", key="test-key")
+        def reply(content, finish="stop"):
+            return {"choices": [{"finish_reason": finish, "message": {"content": content}}]}
+        with patch.object(providers, "request_json", side_effect=[
+            reply('{"body":"连接成功。"}'), reply('{"body":"  "}'), reply('{"message":"pong"}'),
+            reply('{"body":"连接成功。"}', "length"),
+        ]) as request:
+            self.assertTrue(self.action("test-provider", role="writer")["tested"])
+            self.assertEqual(request.call_args.args[0],
+                             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+            for error in ("测试文本为空", "字段", "未完整"):
+                with self.assertRaisesRegex(novel.AppError, error):
+                    self.action("test-provider", role="writer")
 
     def test_deepseek_only_endpoint_and_no_fallback(self):
         self.action("settings", role="writer", provider="deepseek", model="test-model",

@@ -7,9 +7,10 @@ import sqlite3
 import uuid
 import time
 from datetime import datetime
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 
 from providers import AppError
+import writer_chat
 
 FORMAT = "novel-workshop-project"
 MAX_PROJECT_BYTES = 128 * 1024 * 1024
@@ -56,7 +57,7 @@ def basis(value):
         integer(version)
 
 
-def validate_workspace(value, chapters, drafts):
+def validate_workspace(value, chapters, drafts, conversation=None):
     if value is None:
         return None
     if isinstance(value, dict):
@@ -64,7 +65,33 @@ def validate_workspace(value, chapters, drafts):
         value.setdefault("review_requirements", "")
         value.setdefault("commentator_persona", "")
         value.setdefault("comment_reply", "")
-    if not isinstance(value, dict) or set(value) != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
+    if isinstance(value, dict) and "chat_composer" in value:
+        composer = value["chat_composer"]
+        if not isinstance(composer, dict) or set(composer) != {"epoch", "text", "refs"}:
+            raise ValueError("invalid chat composer")
+        text(composer["text"], 12000)
+        if (not conversation or type(composer["epoch"]) is not int or composer["epoch"] != conversation["epoch"]
+                or not isinstance(composer["refs"], list) or len(composer["refs"]) > 64):
+            raise ValueError("outdated chat composer")
+        for ref in composer["refs"]:
+            kind = ref["kind"]
+            if kind not in ("draft", "card", "issue", "message", "selection", "rules", "style"):
+                raise ValueError("unknown pending reference")
+            if kind in ("draft", "card", "issue", "selection") and ref["chapter"] not in chapters:
+                raise ValueError("unknown pending chapter")
+            if kind in ("draft", "issue", "selection"):
+                draft = drafts[ref["version"]]
+                if ref["chapter"] != draft["chapter"]:
+                    raise ValueError("unknown pending version")
+                if kind == "selection":
+                    writer_chat.check_selection(draft["body"], ref)
+                if kind == "issue" and (type(ref["index"]) is not int or not isinstance(ref["issue"], dict)):
+                    raise ValueError("invalid pending issue")
+            if kind == "message":
+                writer_chat.get_turn(conversation, ref["turn"])
+                if ref["side"] not in ("question", "reply"):
+                    raise ValueError("invalid pending message")
+    if not isinstance(value, dict) or set(value) - {"chat_composer"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
         raise ValueError("invalid workspace")
     if value["active"] is not None and value["active"] not in chapters:
         raise ValueError("unknown workspace chapter")
@@ -87,7 +114,7 @@ def validate_project(value):
     try:
         if not isinstance(value, dict) or value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] != 1:
             raise ValueError("unsupported format")
-        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona"}:
+        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
             raise ValueError("unexpected fields")
         name = text(value["name"], 120).strip()
         if not name:
@@ -96,6 +123,7 @@ def validate_project(value):
         text(value["style"], 12000)
         text(value.get("review_requirements", ""), 12000)
         text(value.get("commentator_persona", ""), 12000)
+        text(value.get("chat_style", ""), 4000)
         if type(value.get("auto_review", True)) is not bool:
             raise ValueError("invalid auto review")
         comment = value.get("commentary")
@@ -178,7 +206,8 @@ def validate_project(value):
                 integer(canon)
                 if canon not in drafts or drafts[canon]["chapter"] != card["number"] or not drafts[canon]["approved"]:
                     raise ValueError("invalid canon")
-        validate_workspace(value.get("workspace"), chapters, drafts)
+        writer_chat.validate(value.get("writer_chat", writer_chat.empty()), chapters, drafts)
+        validate_workspace(value.get("workspace"), chapters, drafts, value.get("writer_chat", writer_chat.empty()))
         return value
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         raise AppError("项目文件格式无效、版本不支持或内容损坏；现有项目没有被修改。") from None
@@ -193,10 +222,49 @@ class ProjectStore:
             db.execute("CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, filename TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)")
             db.execute("CREATE TABLE IF NOT EXISTS saved_files (path TEXT PRIMARY KEY, project TEXT NOT NULL, kind TEXT NOT NULL, created REAL NOT NULL, stamp TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY)")
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM metadata WHERE key='initialized'").fetchone():
-                db.execute("INSERT INTO projects(id,name,filename) VALUES ('main','我的小说','novel.sqlite3')")
+                legacy = directory / "novel.sqlite3"
+                path = legacy if legacy.exists() else self.new_database("我的小说", "main")
+                db.execute("INSERT INTO projects(id,name,filename) VALUES ('main','我的小说',?)",
+                           (str(path.relative_to(directory)),))
                 db.execute("INSERT INTO metadata VALUES ('initialized')")
             db.execute("UPDATE projects SET deleted=1 WHERE id='demo'")
+
+    @staticmethod
+    def reserve_database(path):
+        # SQLite can replay a journal when opening a freshly created main file.
+        if any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+            raise FileExistsError(path)
+        with path.open("xb"):
+            pass
+
+    def new_database(self, name, identifier):
+        target = self.directory / (name + ".noveldb")
+        try:
+            self.reserve_database(target)
+        except FileExistsError:
+            # A deleted book or a recovery copy may still own this filename.
+            # Keep the new working file named after the book in a separate folder.
+            target = self.directory / "项目副本" / identifier / target.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.reserve_database(target)
+        return target
+
+    @contextmanager
+    def copy_database(self, source, target):
+        try:
+            self.reserve_database(target)
+        except FileExistsError:
+            raise AppError("目标目录已经有同名数据库，请更换项目名称或保存目录。") from None
+        try:
+            # Use SQLite backup so committed pages in the WAL travel with the book.
+            with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as old, connection(target) as new:
+                old.backup(new)
+            yield
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
 
     def entries(self):
         with connection(self.catalog) as db:
@@ -212,7 +280,7 @@ class ProjectStore:
         if content is not None:
             validate_project(content)
         identifier = uuid.uuid4().hex
-        path = self.directory / ("project-" + identifier + ".sqlite3")
+        path = self.new_database(name, identifier)
         try:
             self.initialize(path)
             if content is not None:
@@ -226,12 +294,16 @@ class ProjectStore:
                                 draft[key] = json.dumps(draft[key], ensure_ascii=False)
                         db.execute("INSERT INTO drafts(id,chapter,body,notes,report,writing_basis,approved,created) VALUES (:id,:chapter,:body,:notes,:report,:writing_basis,:approved,:created)", draft)
                     db.executemany("INSERT INTO settings VALUES (?,?)", [("rules", content["rules"]), ("style", content["style"]), ("review_requirements", content.get("review_requirements", "")),
+                        ("chat_style", content.get("chat_style", "")),
+                        ("writer_chat", writer_chat.encoded(content.get("writer_chat", writer_chat.empty()))),
                         ("commentary", json.dumps(content.get("commentary"), ensure_ascii=False)),
                         ("auto_review", json.dumps(content.get("auto_review", True))),
                         ("commentator_persona", content.get("commentator_persona", "")),
                         ("workspace", json.dumps(content.get("workspace"), ensure_ascii=False))])
             with connection(self.catalog) as db:
-                db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, path.name))
+                db.execute("BEGIN IMMEDIATE")
+                self.valid_name(name)
+                db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, str(path.relative_to(self.directory))))
         except Exception:
             for suffix in ("", "-wal", "-shm"):
                 Path(str(path) + suffix).unlink(missing_ok=True)
@@ -246,24 +318,14 @@ class ProjectStore:
         try:
             destination.mkdir(parents=True, exist_ok=True)
             destination = destination.resolve()
-            target = destination / source.name
-            if target.resolve() == source.resolve():
+            name = self.valid_name(self.name(identifier), identifier)
+            target = destination / (name + ".noveldb")
+            if target == source.parent.resolve() / source.name:
                 return
-            # Never overwrite an existing database, including another project's data.
-            with target.open("xb"):
-                pass
-        except FileExistsError:
-            raise AppError("目标目录已经有同名项目数据库，请选择其他目录，避免覆盖。") from None
+            with self.copy_database(source, target), connection(self.catalog) as catalog:
+                catalog.execute("UPDATE projects SET filename=? WHERE id=?", (str(target), identifier))
         except OSError:
             raise AppError("保存目录不可用，请检查路径和写入权限。") from None
-        try:
-            with connection(source) as old, connection(target) as new:
-                old.backup(new)
-            with connection(self.catalog) as catalog:
-                catalog.execute("UPDATE projects SET filename=? WHERE id=?", (str(target), identifier))
-        except Exception:
-            target.unlink(missing_ok=True)
-            raise
         # The former database remains a recovery copy; future writes use target.
 
     def delete(self, identifier):
@@ -291,33 +353,52 @@ class ProjectStore:
         name = self.valid_name(name, identifier)
         # Registered portable snapshots move with the project name. Check every
         # destination first; never overwrite files not owned by this project.
+        source = self.paths()[identifier].absolute()
+        target = source.with_name(name + ".noveldb")
         moves = []
-        with connection(self.catalog) as db:
-            rows = db.execute("SELECT path,kind,stamp FROM saved_files WHERE project=?", (identifier,)).fetchall()
-            for old, kind, stamp in rows:
-                old = Path(old)
-                if not old.exists():
-                    continue
-                suffix = "_" + stamp + "_自动保存" if kind == "auto" else ""
-                new = old.with_name(name + suffix + ".novelproj")
-                if old == new:
-                    continue
-                if new.exists() and new.resolve() != old.resolve():
-                    raise AppError("新名称对应的项目文件已存在，请换一个名称，避免覆盖。")
-                if not self.owned(old, identifier):
-                    raise AppError("已有保存文件被替换，请先移走该文件再重命名。")
-                moves.append((old, new))
-            completed = []
-            try:
+        completed = []
+        try:
+            with ExitStack() as stack:
+                db = stack.enter_context(connection(self.catalog))
+                db.execute("BEGIN IMMEDIATE")
+                self.valid_name(name, identifier)
+                rows = db.execute("SELECT path,kind,stamp FROM saved_files WHERE project=?", (identifier,)).fetchall()
+                for old, kind, stamp in rows:
+                    old = Path(old)
+                    if not old.exists():
+                        continue
+                    suffix = "_" + stamp + "_自动保存" if kind == "auto" else ""
+                    new = old.with_name(name + suffix + ".novelproj")
+                    if old.name == new.name:
+                        continue
+                    if os.path.lexists(new) and new != old:
+                        raise AppError("新名称对应的项目文件已存在，请换一个名称，避免覆盖。")
+                    if not self.owned(old, identifier):
+                        raise AppError("已有保存文件被替换，请先移走该文件再重命名。")
+                    moves.append((old, new))
+
+                if source != target:
+                    stack.enter_context(self.copy_database(source, target))
+                elif source.name != target.name:
+                    # A case-only rename on Windows refers to the same file.
+                    moves.append((source, target))
                 for old, new in moves:
                     os.rename(old, new)
                     completed.append((old, new))
-                    db.execute("UPDATE saved_files SET path=? WHERE path=?", (str(new), str(old)))
-                db.execute("UPDATE projects SET name=? WHERE id=?", (name, identifier))
-            except Exception:
-                for old, new in reversed(completed):
-                    os.rename(new, old)
-                raise
+                    if old != source:
+                        db.execute("UPDATE saved_files SET path=? WHERE path=?", (str(new), str(old)))
+                db.execute("UPDATE projects SET name=?, filename=? WHERE id=?", (name, str(target), identifier))
+                db.commit()
+        except Exception:
+            for old, new in reversed(completed):
+                os.rename(new, old)
+            raise
+        if source != target and source.suffix == ".noveldb":
+            # Only retire the old working file after the new path is committed.
+            try:
+                source.unlink()
+            except OSError:
+                pass  # An open file on Windows can remain as a recovery copy.
         # Stored content keeps the original historical name until the next save;
         # import uses the snapshot's recorded name, never changes its text.
 

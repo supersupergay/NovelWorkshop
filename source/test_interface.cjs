@@ -16,7 +16,8 @@ class Element {
 }
 function parse(html){let out=[];for(const m of html.matchAll(/<(input|textarea|select|button|div|p|span|a|details|dialog|label)[^>]*\bid="([^"]+)"[^>]*>/g)){const e=new Element(m[1]);e.id=m[2];e.open=/\sopen(?:\s|>)/.test(m[0]);elements.set(e.id,e);out.push(e);if(e.tagName==='select'){const o=new Element('option');e.children.push(o);}}return out;}
 const html=fs.readFileSync(path.join(__dirname,'interface.html'),'utf8');parse(html);
-const document={documentElement:new Element("html"),getElementById:id=>elements.get(id)||null,createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].filter(e=>['textarea','input'].includes(e.tagName)),body:new Element('body')};
+const docEvents=new Map();
+const document={addEventListener:(name,fn)=>docEvents.set(name,fn),documentElement:new Element("html"),getElementById:id=>elements.get(id)||null,createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].filter(e=>['textarea','input'].includes(e.tagName)),body:new Element('body')};
 let url='', modelServer=null, modelCalls=0, reviewCalls=0, reviewMode='retry', readerFail=false, allowConfirm=true, confirmations=[], routes=[], paints=0;
 const intervals=[];
 const ctx=vm.createContext({document,localStorage:{getItem:()=>null,setItem:()=>{}},console,URL,URLSearchParams,Blob,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id;},clearInterval,requestAnimationFrame:fn=>setTimeout(()=>{paints++;fn();},0),getComputedStyle:()=>({}),confirm:message=>{confirmations.push(message);return allowConfirm;},window:{addEventListener:()=>{}},fetch:async(route,config={})=>{routes.push({route,body:elements.get("body").value,paints});return fetch(new URL(route,url),{...config,headers:{...config.headers,Origin:new URL(url).origin}});}});
@@ -26,6 +27,13 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
 (async()=>{
  url=await new Promise((resolve,reject)=>{proc.stdout.on('data',chunk=>{const match=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]+/);if(match)resolve(match[0]);});proc.on('error',reject);proc.on('exit',code=>reject(Error('server exited '+code)));});
  run(html.split('<script>')[1].split('</script>')[0]);await wait();
+ run('status("上次失败",true)');docEvents.get('input')();
+ assert.equal(elements.get('status').dataset.tone,'normal');
+ run('status("离开前失败",true)');document.hidden=true;docEvents.get('visibilitychange')();
+ document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'就绪');
+ document.hidden=true;docEvents.get('visibilitychange')();run('status("后台刚完成",true)');
+ document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('status').textContent,'后台刚完成');
+ docEvents.get('click')();
  assert.equal(elements.get('config').open,false);
  assert.equal(elements.get('new-project-dialog').open,false);
  assert.equal(elements.get('comment').disabled,true);
@@ -67,7 +75,11 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  assert.equal(run('state.can_comment'),true);assert(elements.get('comment').disabled);
  modelServer=require('http').createServer((req,res)=>{let data='';req.on('data',part=>data+=part);req.on('end',()=>{
    const request=JSON.parse(data), input=JSON.parse(request.messages[1].content);let answer;
-   if(request.model==='writer') answer={body:input.previous_draft ? '来自写手的修订正文。' : '来自写手的正文。'};
+   if(request.model==='writer' && input.question) {
+     assert.equal(input.references[0].text,'新版本');
+     assert.equal(input.references[0].version,run('draft.id'));
+     answer={reply:'聊天里的试写。',summary:'仅为试写'};
+   } else if(request.model==='writer') answer={body:input.previous_draft ? '来自写手的修订正文。' : '来自写手的正文。'};
    else if(request.model==='reviewer'){
      reviewCalls++;
      assert.equal(elements.get('body').value,input.draft,'body must be displayed before any model review request');
@@ -90,11 +102,16 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  async function configure(role,model){elements.get(role+'-provider').value='custom_endpoint';elements.get(role+'-protocol').value='chat';elements.get(role+'-base').value=base+'/arbitrary?route=chat';elements.get(role+'-model').value=model;await click(role+'-save');}
  await configure('writer','writer');
  elements.get('auto-review').checked=false;elements.get('auto-review').onchange();await wait();
- await click('generate');assert.equal(elements.get('body').value,'来自写手的正文。');assert.equal(reviewCalls,0);assert.equal(run('draft.report'),null);
+ await click('generate');
+ assert(elements.get('input-preview').open);
+ assert.equal(elements.get('body').value,'尚未定稿');
+ await click('preview-close');
+ await click('generate');await click('preview-confirm');assert.equal(elements.get('body').value,'来自写手的正文。');assert.equal(reviewCalls,0);assert.equal(run('draft.report'),null);
  await configure('reviewer','reviewer');await click('review');assert.equal(reviewCalls,2);assert(run('draft.report'));
  elements.get('auto-review').checked=true;elements.get('auto-review').onchange();await wait();
  reviewMode='fail';elements.get('instruction').value='改一下';
- await elements.get('revise').onclick();await wait();
+ await click('revise');assert(elements.get('input-preview').open);
+ await elements.get('preview-confirm').onclick();await wait();
  assert.equal(elements.get('status').dataset.tone,'error');assert(elements.get('status').textContent.includes('正文已保存并显示'));
  assert.equal(elements.get('body').value,'来自写手的修订正文。');assert.equal(run('draft.report'),null);assert.equal(reviewCalls,4);
  reviewMode='good';await click('review');assert.equal(reviewCalls,5);await click('approve');
@@ -110,5 +127,53 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  await click('comment');
  const callsBefore=modelCalls;
  elements.get('body').value='新版本';await click('manual');assert(elements.get('comment').disabled);assert(elements.get('send-comment-reply').disabled);assert(elements.get('commentary-hint').textContent.includes('过期'));assert.equal(modelCalls,callsBefore);
+ // A full manuscript reference is previewed before sending to the configured writer.
+ const versionCount=run('state.versions.length');
+ await click('personalize');assert(elements.get('personalize-dialog').open);
+ elements.get('chat-style').value='先给结论';await click('save-chat-style');
+ await click('personalize');assert.equal(elements.get('chat-style').value,'先给结论');
+ elements.get('chat-style').value='未保存';await click('cancel-chat-style');
+ await click('chat-version');
+ elements.get('chat-input').value='试写一段';
+ await click('chat-send');
+ assert(elements.get('input-preview').open);
+ assert.equal(run('conversation().turns.length'),0);
+ assert.notEqual(elements.get('status').textContent,'写手正在回复...');
+ const replyDone=elements.get('preview-confirm').onclick();
+ for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'写手正在回复...');
+ await replyDone;
+ for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'对话已保存');
+ assert.equal(run('statusText("服务失败。可以重试。")'),'服务失败。可以重试');
+ assert.equal(run('statusText("Connection failed.")'),'Connection failed');
+ assert.equal(run('conversation().turns[0].reply'),'聊天里的试写。');
+ assert.equal(run('state.versions.length'),versionCount);
+ for(const revisionUsesChat of [true,false]){
+   elements.get('revision-use-chat').checked=revisionUsesChat;
+   elements.get('use-chat').checked=!revisionUsesChat;
+   for(const [button,includesChat] of [['revision-preview',revisionUsesChat],['write-preview',!revisionUsesChat]]){
+     const before=elements.get('status').textContent;
+     await click(button);
+     assert.equal(elements.get('status').textContent,before);
+     assert.equal(elements.get('work-status').textContent,before);
+     const headings=elements.get('preview-content').children.map(box=>box.children[0].textContent);
+     assert.equal(headings.includes('本次改稿底稿'),button==='revision-preview');
+     assert.equal(headings.some(text=>text.startsWith('相关聊天')),includesChat);
+     assert(elements.get('preview-confirm').hidden);
+     await click('preview-close');
+   }
+ }
+ const citations=elements.get('chat-log').querySelectorAll('button');
+ assert.deepEqual(citations.map(button=>button.textContent),['引用','引用']);
+ const callsBeforeCiting=modelCalls;
+ elements.get('chat-input').value='继续讨论';
+ citations[1].click();citations[0].click();citations[1].click();
+ assert.deepEqual(Array.from(run('pendingRefs.map(ref=>ref.side)')),['reply','question']);
+ assert(run('pendingRefs.every(ref=>ref.kind==="message" && ref.turn===1 && ref.chapter===active)'));
+ assert.equal(elements.get('chat-input').value,'继续讨论');
+ assert.equal(modelCalls,callsBeforeCiting);
+ assert.equal(run('state.versions.length'),versionCount);
+ await click('chat-clear');
+ assert.equal(run('conversation().turns.length'),0);
+ assert.equal(elements.get('body').value,'新版本');
  console.log('PASS: actual UI event script + live HTTP server: initial collapse, field order, new-project dialog, pacing and requirements, generation/revision/review/finalization, directory relocation, direct project save, optional commentator configuration, manual commentary, final-only payload, gating and stale display; body-before-review ordering, auto toggle and manual review, retry/failure preservation, quote selection, persona, reply success/failure and confirmed/cancelled deletion.');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const id of intervals)clearInterval(id);if(modelServer)modelServer.close();proc.kill();fs.rmSync(root,{recursive:true,force:true});});

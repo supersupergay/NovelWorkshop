@@ -166,6 +166,14 @@ def request_json(url, payload, headers, timeout):
     return output
 
 
+def model_id(profile, identifier):
+    # Google's model resource names include models/, its OpenAI-compatible requests use bare IDs.
+    google_base = PROVIDERS["gemini"].base
+    if profile["provider"] == "gemini" or profile["base"].rstrip("/") in (google_base, google_base + "/chat/completions"):
+        return identifier.removeprefix("models/")
+    return identifier
+
+
 def list_models(profile):
     validate_destination(profile)
     if profile["provider"] == "custom_endpoint":
@@ -198,7 +206,12 @@ def list_models(profile):
                 continue
             identifier = entry.get("id")
             if isinstance(identifier, str) and identifier.strip():
+                identifier = model_id(profile, identifier.strip())
+                if not identifier:
+                    continue
                 name = entry.get("display_name") or entry.get("name") or identifier
+                if isinstance(name, str) and model_id(profile, name) == identifier:
+                    name = identifier
                 models[identifier] = {"id": identifier, "name": name if isinstance(name, str) else identifier}
         if not response.get("has_more"):
             return {"models": list(models.values()), "truncated": False}
@@ -219,7 +232,7 @@ def request_spec(profile, instructions, payload, schema, schema_name, tokens):
     if profile["provider"] == "mimo" and key:
         headers = {"api-key": key}
     user_input = json.dumps(payload, ensure_ascii=False)
-    body = {"model": profile["model"]}
+    body = {"model": model_id(profile, profile["model"])}
     if protocol == "responses":
         body.update(instructions=instructions, input=user_input, store=False, max_output_tokens=tokens,
                     text={"format": {"type": "json_schema", "name": schema_name,

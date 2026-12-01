@@ -61,6 +61,78 @@ class ManagementTests(unittest.TestCase):
         for bad in ('../x','CON','LPT1.txt','abc.','a:b','x/y',''):
             with self.assertRaises(providers.AppError):self.action('rename-project',name=bad)
 
+    def test_named_working_files_survive_create_import_rename_and_relocation(self):
+        book = self.action("new-project", name="桥边")["project"]
+        self.assertEqual(self.app.paths[book], self.root / "桥边.noveldb")
+        self.app.action(book, "card", dict(number=1, title="开篇", goal="", tags="", refs=""))
+        version = self.app.action(book, "manual", dict(number=1, body="桥边亮起了灯。"))["version"]
+        copy_id = self.action("import-project", content=self.app.backup(book))["project"]
+        self.assertEqual(self.app.paths[copy_id].name, "桥边（导入）.noveldb")
+        self.app.action(book, "rename-project", {"name":"灯火"})
+        self.assertEqual(self.app.paths[book], self.root / "灯火.noveldb")
+        self.assertFalse((self.root / "桥边.noveldb").exists())
+        self.app.action(book, "save-directory", {"directory":str(self.root / "小说")})
+        self.assertEqual(self.app.paths[book], self.root / "小说" / "灯火.noveldb")
+        snapshot = self.app.action(book, "save-project", {})
+        self.assertEqual(Path(snapshot["path"]), self.root / "小说" / "灯火.novelproj")
+        reopened = novel.Workshop(self.root)
+        self.assertEqual(reopened.paths[book], self.app.paths[book])
+        self.assertEqual(reopened.state(book, 1, version)["draft"]["body"], "桥边亮起了灯。")
+
+    def test_old_uuid_database_upgrades_on_save_without_overwriting_a_collision(self):
+        book = self.action("new-project", name="旧书")["project"]
+        self.app.action(book, "rules", {"rules":"沿用原规则"})
+        named = self.app.paths[book]
+        legacy = self.root / ("project-" + book + ".sqlite3")
+        named.rename(legacy)
+        with connection(self.app.projects.catalog) as db:
+            db.execute("UPDATE projects SET filename=? WHERE id=?", (legacy.name, book))
+        self.app = novel.Workshop(self.root)
+        named.write_bytes(b"unrelated")
+        saved = self.app.action(book, "save-project", {})
+        self.assertTrue(saved["notice"])
+        self.assertEqual(named.read_bytes(), b"unrelated")
+        self.assertEqual(self.app.paths[book], legacy)
+        self.assertEqual(json.loads(Path(saved["path"]).read_text())["rules"], "沿用原规则")
+        named.unlink()
+        self.assertFalse(self.app.action(book, "save-project", {})["notice"])
+        self.assertEqual(self.app.paths[book], named)
+        self.assertTrue(legacy.is_file())
+        reopened = novel.Workshop(self.root)
+        self.assertEqual(reopened.paths[book], named)
+        self.assertEqual(reopened.state(book)["rules"], "沿用原规则")
+
+    def test_recreating_a_deleted_name_preserves_the_recovery_file(self):
+        old = self.action("new-project", name="旧街")["project"]
+        self.app.action(old, "rules", {"rules":"旧项目数据"})
+        recovery = self.app.paths[old]
+        self.app.action(old, "delete-project", {"confirm_name":"旧街"})
+        new = self.action("new-project", name="旧街")["project"]
+        self.assertEqual(self.app.paths[new].name, "旧街.noveldb")
+        self.assertNotEqual(self.app.paths[new], recovery)
+        self.assertEqual(self.app.state(new)["rules"], "")
+        with connection(recovery) as db:
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='rules'").fetchone()[0], "旧项目数据")
+        self.assertEqual(Path(self.app.action(new, "save-project", {})["path"]).name, "旧街.novelproj")
+
+    def test_rename_failure_keeps_catalog_working_database_and_snapshot(self):
+        snapshot = Path(self.action("save-project")["path"])
+        self.action("rules", rules="原样保留")
+        source = self.app.paths["main"]
+        target = self.root / "新名字.noveldb"
+        target.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(providers.AppError, "同名"):
+            self.action("rename-project", name="新名字")
+        self.assertEqual(target.read_bytes(), b"unrelated")
+        target.unlink()
+        with patch("projects.os.rename", side_effect=OSError("模拟文件占用")), self.assertRaises(OSError):
+            self.action("rename-project", name="新名字")
+        self.assertFalse(target.exists())
+        self.assertTrue(snapshot.is_file())
+        reopened = novel.Workshop(self.root)
+        self.assertEqual(reopened.paths["main"], source)
+        self.assertEqual(reopened.state("main")["rules"], "原样保留")
+
     def test_save_does_not_overwrite_unrelated_file(self):
         target=self.root/'我的小说.novelproj'
         target.write_text('other data')

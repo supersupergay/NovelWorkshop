@@ -17,7 +17,7 @@ assert struct.unpack_from('<H', bootloader, pe+4)[0] == 0x8664
 assert library == 'python313.dll'
 contents = {name: data for name, _, data in entries}
 source = Path(__file__).parent
-files=('interface.html', 'projects.py', 'providers.py', 'exports.py', 'icon.ico')
+files=('interface.html', 'projects.py', 'writer_chat.py', 'providers.py', 'exports.py', 'icon.ico')
 for name in files:
     assert contents[name] == (source/name).read_bytes(), name
 assert marshal.loads(contents['novel']) == compile((source/'novel.py').read_bytes(), 'novel.py', 'exec')

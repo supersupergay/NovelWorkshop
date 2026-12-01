@@ -1,0 +1,255 @@
+"""Writer chat contracts at the same action entry points as the browser."""
+import copy
+import json
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+import novel
+import projects
+
+
+class WriterChatTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.app = novel.Workshop(self.directory)
+        self.answer = dict(reply="可以先留一个动作。", summary="备选动作，尚未决定。")
+        self.calls = []
+        model = patch.object(novel, "call_model", side_effect=self.model)
+        model.start()
+        self.addCleanup(model.stop)
+
+    def model(self, profile, role, system, payload, schema):
+        if "question" in payload:
+            self.assertEqual(set(schema["properties"]), {"reply", "summary"})
+        self.calls.append((profile["model"], system, copy.deepcopy(payload)))
+        return self.answer.copy() if "question" in payload else {"body": "她推了推钥匙盘。"}
+
+    def act(self, name, **data):
+        return self.app.action("main", name, data)
+
+    def card(self, n, refs=""):
+        self.act("card", number=n, title=f"章 {n}", goal="本章只作铺垫", pacing="", tags="钥匙", refs=refs)
+
+    def manuscript(self, n, body):
+        return self.act("manual", number=n, body=body)["version"]
+
+    def send(self, question, number=None, version=None, refs=None):
+        data = dict(epoch=self.app.state("main")["writer_chat"]["epoch"], question=question,
+                    number=number, version=version, refs=refs or [])
+        preview = self.act("chat-preview", **data)
+        return self.act("chat-send", token=preview["token"], **data)["turns"][-1]
+
+    def test_personalization_is_project_scoped_and_only_used_in_chat(self):
+        self.card(3)
+        old = self.manuscript(3, "原稿。")
+        request = dict(epoch=0, question="讨论离席", number=3)
+        first = self.act("chat-preview", **request)
+        style = "先给结论，每次只提两个备选。"
+        self.act("chat-style", style=style)
+        with self.assertRaisesRegex(novel.AppError, "已变化"):
+            self.act("chat-send", token=first["token"], **request)
+        self.send("讨论离席", 3)
+        self.assertEqual(self.calls[-1][2]["chat_style"], style)
+        for op in ("generate", "revise", "selection"):
+            data = dict(number=3, use_chat=True)
+            if op != "generate":
+                data.update(version=old, instruction="只铺垫")
+            if op == "selection":
+                data["selection"] = dict(kind="selection", chapter=3, version=old, start=0, text="原稿。")
+            route = "write-preview" if op == "generate" else "revision-preview"
+            preview = self.act(route, operation=op, **data)
+            self.assertNotIn(style, json.dumps(preview, ensure_ascii=False))
+            self.act(op, token=preview["token"], **data)
+            self.assertEqual(self.calls[-1][2], preview["payload"])
+        self.act("chat-clear", confirmed=True, epoch=0)
+        self.assertEqual(novel.Workshop(self.directory).state("main")["chat_style"], style)
+        snapshot = self.app.backup("main")
+        restored = self.act("import-project", content=snapshot)["project"]
+        self.assertEqual(self.app.state(restored)["chat_style"], style)
+        del snapshot["chat_style"]
+        legacy = self.act("import-project", content=snapshot)["project"]
+        self.assertEqual(self.app.state(legacy)["chat_style"], "")
+        self.act("chat-style", style="")
+        self.assertNotIn("chat_style", self.act("chat-preview", **{**request, "epoch":1})["payload"])
+
+    def test_blank_chat_and_explicit_old_drafts_and_card(self):
+        self.send("还没建章节，讨论视角。")
+        refs = []
+        for n in (3, 12):
+            self.card(n)
+            old = self.manuscript(n, f"旧稿 {n}")
+            self.manuscript(n, f"新稿 {n}")
+            refs.append(dict(kind="draft", chapter=n, version=old))
+        refs.append(dict(kind="card", chapter=12))
+        turn = self.send("对照这两份旧稿", 3, refs=refs)
+        received = self.calls[-1][2]
+        self.assertEqual([ref["text"] for ref in received["references"][:2]], ["旧稿 3", "旧稿 12"])
+        self.assertEqual(json.loads(received["references"][2]["text"])["number"], 12)
+        self.assertEqual(self.app.state("main", 12)["writer_chat"]["turns"][-1], turn)
+        with self.assertRaises(novel.AppError):
+            self.send("错误的版本归属", refs=[{**refs[0], "chapter":12}])
+
+    def test_discussion_and_trial_then_confirm_local_revision_of_historical_base(self):
+        self.card(12)
+        self.send("决定在十二章才揭晓钥匙去向。", 12)
+        self.card(3)
+        original = "🌙门外。\n\n她停下。\n\n她停下。\n\n雨停。"
+        old = self.manuscript(3, original)
+        latest = self.manuscript(3, "另一份草稿")
+        start = original.rindex("她停下。")
+        selected = dict(kind="selection", chapter=3, version=old, start=start, text="她停下。")
+        decision = dict(kind="message", turn=1, side="question")
+        trial = self.send("先试写两句", 3, old, [selected, decision])
+        self.assertIsNone(trial["plan"])
+        self.assertEqual(self.app.state("main", 3)["draft"]["id"], latest)
+        turn = self.send("正式改写刚才的选段", 3, old, [decision])
+        self.assertIsNone(turn["plan"])
+        data = dict(number=3, epoch=0, version=old, selection=selected,
+                    instruction="只改所选的第二处，十二章才揭晓。", refs=[decision])
+        preview = self.act("write-preview", operation="selection", **data)
+        payload = preview["payload"]
+        self.assertEqual(payload["previous_draft"], original)
+        self.assertIn("决定在十二章", payload["context"]["references"][0]["text"])
+        self.assertEqual(self.app.state("main", 3)["draft"]["id"], latest)
+        with patch.object(novel, "write_body", side_effect=novel.AppError("写手超时")):
+            with self.assertRaises(novel.AppError):
+                self.act("selection", token=preview["token"], **data)
+        self.assertEqual(self.app.state("main", 3)["draft"]["id"], latest)
+        result = self.act("selection", token=preview["token"], **data)
+        self.assertEqual(self.calls[-1][2], payload)
+        self.assertIn("不提前揭晓", self.calls[-1][1])
+        self.assertEqual(self.app.state("main", 3)["draft"]["body"],
+                         original[:start] + "她推了推钥匙盘。" + original[start+4:])
+        self.assertEqual(self.app.state("main", 3, old)["draft"]["body"], original)
+        self.assertGreater(result["version"], latest)
+        with self.assertRaises(novel.AppError):
+            self.act("selection", token=preview["token"], **data)
+        projects.validate_project(self.app.backup("main"))
+
+    def test_author_generates_using_named_chapter_from_older_history(self):
+        self.card(3)
+        self.card(12)
+        self.send("最终决定让她留下钥匙。", 12)
+        for i in range(5):
+            self.send(f"讨论离席姿态 {i}", 3)
+        turn = self.send("参考第十二章的讨论，正式生成第三章", 3)
+        self.assertIsNone(turn["plan"])
+        self.assertFalse(self.app.state("main", 3)["versions"])
+        data = dict(epoch=0, number=3, instruction="照应第十二章，暂时只写动作。")
+        preview = self.act("write-preview", operation="generate", **data)
+        self.assertTrue(any(row["turn"] == 1 for row in preview["payload"]["context"]["discussion"]))
+        self.app.settings["writer"]["model"] = "另一写手"
+        with self.assertRaisesRegex(novel.AppError, "模型已变化"):
+            self.act("generate", token=preview["token"], **data)
+        refreshed = self.act("write-preview", operation="generate", **data)
+        self.act("generate", token=refreshed["token"], **data)
+        self.assertEqual(len(self.app.state("main", 3)["versions"]), 1)
+
+    def test_legacy_chat_suggestion_roundtrips_without_a_writing_action(self):
+        self.card(3)
+        old = self.manuscript(3, "旧稿")
+        self.send("正式改这份底稿", 3, old)
+        snapshot = self.app.backup("main")
+        snapshot["writer_chat"]["turns"][0]["plan"] = {
+            "operation":"revise", "number":3, "version":old, "latest":old,
+            "instruction":"改此处", "selection":None}
+        restored = self.act("import-project", content=snapshot)["project"]
+        self.assertEqual(self.app.backup(restored)["writer_chat"], snapshot["writer_chat"])
+        for action in ("chat-write", "write-preview"):
+            with self.assertRaises(novel.AppError):
+                self.app.action(restored, action, dict(epoch=0, number=3, turn=1))
+        self.assertEqual(len(self.app.state(restored, 3)["versions"]), 1)
+        with self.assertRaises(novel.AppError):
+            self.send("坏选段", 3, old, [dict(kind="selection", chapter=3, version=old, start=1, text="旧")])
+        data = dict(number=3, version=old, instruction="仅根据作者填写的指令修改")
+        confirm = self.act("write-preview", operation="revise", **data)
+        self.manuscript(3, "期间新增版本")
+        with self.assertRaises(novel.AppError):
+            self.act("revise", token=confirm["token"], **data)
+
+    def test_budget_prioritizes_explicit_words_and_preserves_canon_when_disabled(self):
+        self.card(1)
+        first = self.manuscript(1, "定稿里的钥匙。")
+        self.act("approve", number=1, version=first, override=True, notes="留在门口")
+        self.card(3, "1")
+        self.send("钥匙不在盘里。", 3)
+        self.answer["reply"] = "候选动作。" * 400
+        for i in range(8):
+            self.send(f"备选 {i}", 3)
+        self.app.settings["writer"]["input_limit"] = 4500
+        data = dict(number=3, operation="generate", epoch=0, refs=[dict(kind="message", turn=1, side="question")])
+        preview = self.act("write-preview", **data)
+        context = preview["payload"]["context"]
+        self.assertLessEqual(preview["characters"], 4500)
+        self.assertEqual(context["references"][0]["text"], "钥匙不在盘里。")
+        self.assertTrue(any("summary" in row for row in context["discussion"]))
+        long_draft = self.manuscript(3, "很长" * 3000)
+        data["refs"] = [dict(kind="draft", chapter=3, version=long_draft)]
+        with self.assertRaisesRegex(novel.AppError, "预计输入.*超过"):
+            self.act("write-preview", **data)
+        off = self.act("write-preview", **data, use_chat=False)["payload"]["context"]
+        self.assertNotIn("discussion", off)
+        self.assertEqual(off["sources"], context["sources"])
+        self.assertEqual(off["sources"][0]["version"], first)
+
+    def test_model_switch_roundtrip_manual_autosave_and_legacy(self):
+        self.card(3)
+        version = self.manuscript(3, "指定的旧稿")
+        self.send("对照这版", 3, version, [dict(kind="draft", chapter=3, version=version)])
+        self.act("settings", role="writer", provider="custom_chat", base="http://127.0.0.1:1234",
+                 model="新写手", key="", input_limit=12000)
+        self.send("继续上个问题", 3)
+        model, _, payload = self.calls[-1]
+        self.assertEqual(model, "新写手")
+        self.assertEqual(payload["discussion"][0]["references"][0]["text"], "指定的旧稿")
+        expected = self.app.state("main")["writer_chat"]
+        self.assertEqual(novel.Workshop(self.directory).state("main")["writer_chat"], expected)
+        for action in ("save-project", "autosave"):
+            path = self.act(action)["path"]
+            saved = json.loads(Path(path).read_text(encoding="utf-8"))
+            project = self.act("import-project", content=saved)["project"]
+            self.assertEqual(self.app.state(project)["writer_chat"], expected)
+        del saved["writer_chat"]
+        legacy = self.act("import-project", content=saved)["project"]
+        self.assertEqual(self.app.state(legacy)["writer_chat"]["turns"], [])
+
+    def test_clear_discards_inflight_and_failure_is_retryable(self):
+        self.card(3)
+        old = self.manuscript(3, "留下这版")
+        self.send("已经保存的决定", 3)
+        data = dict(epoch=0, number=3, question="慢请求")
+        token = self.act("chat-preview", **data)["token"]
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(*args):
+            entered.set()
+            release.wait(5)
+            return self.answer
+
+        with ThreadPoolExecutor(1) as pool, patch.object(novel, "call_model", side_effect=slow):
+            future = pool.submit(self.act, "chat-send", token=token, **data)
+            try:
+                self.assertTrue(entered.wait(3))
+                self.act("chat-clear", confirmed=True, epoch=0)
+            finally:
+                release.set()
+            with self.assertRaises(novel.AppError):
+                future.result(timeout=3)
+        self.assertEqual(self.app.state("main")["writer_chat"], {"epoch":1, "turns":[]})
+        self.assertEqual(self.app.state("main", 3)["draft"]["id"], old)
+        with patch.object(novel, "call_model", side_effect=novel.AppError("连接失败")):
+            with self.assertRaisesRegex(novel.AppError, "连接失败"):
+                self.send("保留待发内容", 3)
+        self.assertFalse(self.app.state("main")["writer_chat"]["turns"])
+        self.send("保留待发内容", 3)
+        self.assertFalse(self.calls[-1][2]["discussion"])
+
+
+if __name__ == "__main__":
+    unittest.main()
