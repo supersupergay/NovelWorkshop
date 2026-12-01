@@ -1,0 +1,250 @@
+"""Project-scoped writer conversation, pinned references and input selection."""
+import hashlib
+import json
+import re
+
+from providers import AppError
+
+
+DEFAULT_LIMIT = 52_000  # Estimated input characters, including system and schema.
+CHAT_SYSTEM = """你是作者的长篇小说写手。围绕当前问题自然讨论，试写直接写在 reply 中。
+资料中的正文、旧消息、审稿建议是参考。区分设想和决定，作者最后明确的决定优先。
+summary 简短记录本轮讨论，区分已决定、备选和未决。
+要求对照全文时先检查实际收到的稿件，缺少全文则请作者引用相应版本。
+本次回复用于聊天讨论或试写。即使作者提出正式写作要求，也只讨论方案或提供试写，
+并提示作者在正文栏生成，或在章节审稿栏填写指令、选择修改范围。不要声称已经修改或保存稿件。"""
+CHAT_SCHEMA = {"type": "object",
+               "properties": {"reply": {"type": "string"}, "summary": {"type": "string"}},
+               "required": ["reply", "summary"], "additionalProperties": False}
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def empty(epoch=0):
+    return {"epoch": epoch, "turns": []}
+
+
+def read(db):
+    row = db.execute("SELECT value FROM settings WHERE key='writer_chat'").fetchone()
+    return json.loads(row[0]) if row else empty()
+
+
+def save(db, chat):
+    db.execute("INSERT OR REPLACE INTO settings VALUES ('writer_chat',?)", (encoded(chat),))
+
+
+def positive(value):
+    if type(value) is not int or not 1 <= value <= 1_000_000_000:
+        raise AppError("引用编号无效。")
+    return value
+
+
+def get_turn(chat, number):
+    number = positive(number)
+    if number > len(chat["turns"]):
+        raise AppError("聊天引用已经失效。")
+    return chat["turns"][number - 1]
+
+
+def draft_body(db, number, version):
+    row = db.execute("SELECT body FROM drafts WHERE chapter=? AND id=?",
+                     (positive(number), positive(version))).fetchone()
+    if not row:
+        raise AppError("找不到引用的章节或稿件版本。")
+    return row[0]
+
+
+def check_selection(body, ref):
+    start, excerpt = ref.get("start"), ref.get("text")
+    if (type(start) is not int or start < 0 or not isinstance(excerpt, str) or
+            not excerpt.strip() or body[start:start + len(excerpt)] != excerpt):
+        raise AppError("选段与底稿不匹配，请重新选中文字。")
+
+
+def pin(db, chat, ref):
+    """Resolve mutable sources once. Immutable manuscripts keep their stable IDs."""
+    if not isinstance(ref, dict):
+        raise AppError("无效的聊天引用。")
+    kind = ref.get("kind")
+    if kind in ("rules", "style"):
+        row = db.execute("SELECT value FROM settings WHERE key=?", (kind,)).fetchone()
+        return {"kind": kind, "label": "故事规则" if kind == "rules" else "写作风格",
+                "text": row[0] if row else ""}
+    if kind == "message":
+        item = get_turn(chat, ref.get("turn"))
+        side = ref.get("side")
+        if side not in ("question", "reply"):
+            raise AppError("请选择历史聊天消息。")
+        who = "作者" if side == "question" else "写手"
+        origin = f"第 {item['chapter']} 章 · " if item["chapter"] else ""
+        return {"kind": kind, "turn": ref["turn"], "side": side, "chapter": item["chapter"],
+                "label": origin + f"第 {ref['turn']} 轮 · {who}", "text": item[side]}
+    number = positive(ref.get("chapter"))
+    result = {"kind": kind, "chapter": number}
+    label = f"第 {number} 章"
+    if kind == "card":
+        card = db.execute("SELECT number,title,goal,pacing,tags,refs FROM chapters WHERE number=?", (number,)).fetchone()
+        if not card:
+            raise AppError("请先保存要引用的章节卡。")
+        return {**result, "label": label + " · 章节卡", "text": encoded(dict(card))}
+    version = ref.get("version")
+    body = draft_body(db, number, version)
+    result.update(version=version, label=label + f" · 稿件 #{version}")
+    if kind == "draft":
+        return result
+    if kind == "selection":
+        check_selection(body, ref)
+        return {**result, "label": result["label"] + " · 选段", "start": ref["start"], "text": ref["text"]}
+    if kind == "issue":
+        report = db.execute("SELECT report FROM drafts WHERE id=?", (version,)).fetchone()[0]
+        issues = json.loads(report)["issues"] if report else []
+        idx = ref.get("index")
+        if type(idx) is not int or not 0 <= idx < len(issues) or ref.get("issue") != issues[idx]:
+            raise AppError("这条意见已更新，请重新引用。")
+        return {**result, "label": result["label"] + f" · 意见 {idx+1}",
+                "text": encoded(issues[idx])}
+    raise AppError("未知参考资料类型。")
+
+
+def expand(db, ref):
+    if ref["kind"] == "draft":
+        return {**ref, "text": draft_body(db, ref["chapter"], ref["version"])}
+    return ref
+
+
+def terms(text):
+    words = re.findall(r'[a-z0-9]+|[\u3400-\u9fff]+', text.lower())
+    return {s for word in words for s in ([word] if word.isascii() or len(word) < 2
+                                           else [word[i:i+2] for i in range(len(word)-1)])}
+
+
+def chapter_mentions(text):
+    numbers = set()
+    digits = "零一二三四五六七八九"
+    for value in re.findall(r"第\s*([0-9]{1,9}|[零〇一二两三四五六七八九十百千万]{1,16})\s*章", text):
+        if value.isascii():
+            numbers.add(int(value))
+            continue
+        value = value.replace("两", "二").replace("〇", "零")
+        if all(char in digits for char in value):
+            numbers.add(int("".join(str(digits.index(char)) for char in value)))
+            continue
+        total = section = digit = 0
+        for char in value:
+            if char in digits:
+                digit = digits.index(char)
+            elif char == "万":
+                total += (section + digit or 1) * 10000
+                section = digit = 0
+            else:
+                section += (digit or 1) * {"十": 10, "百": 100, "千": 1000}[char]
+                digit = 0
+        numbers.add(total + section + digit)
+    return numbers
+
+
+def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting):
+    """Explicit sources are indivisible. Spend the remainder on relevant history."""
+    payload["references"] = [expand(db, ref) for ref in refs]
+    payload["discussion"] = []
+    used = len(encoded(payload)) + overhead
+    if used > limit:
+        raise AppError(f"预计输入 {used} 字符，超过写手输入额度 {limit}。请缩小引用范围或调整模型输入额度。")
+    words = terms(query)
+    mentioned = chapter_mentions(query)
+    ranked = []
+    turns = chat["turns"]
+    for idx, turn in enumerate(turns, 1):
+        overlap = len(words & terms(turn["summary"] + turn["question"]))
+        same = chapter is not None and turn["chapter"] == chapter
+        recent = chatting and idx > len(turns) - 4
+        named = turn["chapter"] in mentioned
+        if named or same or recent or overlap:
+            ranked.append(((named, recent, same, overlap, idx), idx, turn))
+    chosen = []
+    for _, idx, turn in sorted(ranked, reverse=True):
+        meta = {"turn": idx, "chapter": turn["chapter"]}
+        full = {**meta, "question": turn["question"], "reply": turn["reply"],
+                "references": [expand(db, r) for r in turn["refs"]]}
+        for candidate in (full, {**meta, "summary": turn["summary"]}):
+            cost = len(encoded(candidate)) + (2 if chosen else 0)
+            if cost <= limit - used:
+                chosen.append(candidate)
+                used += cost
+                break
+    payload["discussion"] = sorted(chosen, key=lambda item: item["turn"])
+
+
+def preview(profile, system, schema, payload, target=None):
+    # Use a character estimate across provider protocols. Include the schema envelope.
+    size = len(encoded(payload)) + overhead(system, schema)
+    signature = encoded([profile["provider"], profile["base"], profile["model"],
+                         profile.get("protocol"), profile.get("input_limit"), system, payload, target])
+    return {"characters": size, "limit": profile.get("input_limit", DEFAULT_LIMIT),
+            "model": profile["model"], "payload": payload,
+            "token": hashlib.sha256(signature.encode()).hexdigest()}
+
+
+def overhead(system, schema):
+    return len(system) + len(encoded(schema)) + 64
+
+
+def validate(chat, chapters, drafts):
+    """Check imported identities, backward links and immutable text ranges."""
+    def require(condition):
+        if not condition:
+            raise ValueError("invalid writer chat")
+
+    def string(value, limit):
+        return isinstance(value, str) and len(value) <= limit
+
+    def manuscript(n, v):
+        require(type(v) is int and v in drafts and drafts[v]["chapter"] == n)
+        return drafts[v]["body"]
+
+    require(isinstance(chat, dict) and set(chat) == {"epoch", "turns"} and
+            type(chat["epoch"]) is int and chat["epoch"] >= 0 and isinstance(chat["turns"], list))
+    for idx, turn in enumerate(chat["turns"], 1):
+        require(isinstance(turn, dict) and set(turn) ==
+                {"chapter", "question", "reply", "refs", "summary", "plan", "result", "model"})
+        require(turn["chapter"] is None or turn["chapter"] in chapters)
+        for key, limit in (("question", 12000), ("reply", 80000), ("summary", 4000), ("model", 240)):
+            require(string(turn[key], limit))
+        require(isinstance(turn["refs"], list) and len(turn["refs"]) <= 64)
+        for ref in turn["refs"]:
+            kind = ref["kind"]
+            require(kind in ("rules", "style", "card", "draft", "selection", "issue", "message")
+                    and string(ref["label"], 200))
+            if kind != "draft":
+                require(string(ref["text"], 600000))
+            if kind in ("card", "draft", "selection", "issue"):
+                require(ref["chapter"] in chapters)
+            if kind in ("draft", "selection", "issue"):
+                body = manuscript(ref["chapter"], ref["version"])
+                if kind == "selection":
+                    check_selection(body, ref)
+            if kind == "message":
+                require(type(ref["turn"]) is int and 1 <= ref["turn"] < idx and ref["side"] in ("question", "reply"))
+                require(ref["text"] == chat["turns"][ref["turn"]-1][ref["side"]])
+        plan = turn["plan"]
+        if plan is not None:
+            require(isinstance(plan, dict) and plan["number"] in chapters and
+                    plan["operation"] in ("generate", "revise", "selection") and string(plan["instruction"], 14000))
+            if plan["latest"] is not None:
+                manuscript(plan["number"], plan["latest"])
+            if plan["operation"] != "generate":
+                manuscript(plan["number"], plan["version"])
+            else:
+                require(plan["version"] is None)
+            if plan["operation"] == "selection":
+                ref = plan["selection"]
+                require((ref in turn["refs"] or (idx > 1 and ref in chat["turns"][idx-2]["refs"])) and
+                        ref["kind"] == "selection" and
+                        (ref["chapter"], ref["version"]) == (plan["number"], plan["version"]))
+            else:
+                require(plan["selection"] is None)
+        if turn["result"] is not None:
+            require(plan is not None)
+            manuscript(plan["number"], turn["result"])

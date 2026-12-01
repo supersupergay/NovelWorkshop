@@ -132,7 +132,7 @@ class WorkshopTests(unittest.TestCase):
         self.assertFalse(profile["has_key"])
         self.assertTrue(self.app.state("main")["settings"]["reviewer"]["has_key"])
         self.assertNotIn("editor-key", json.dumps(self.app.state("main")))
-        self.assertNotIn(b"editor-key", (self.path / "novel.sqlite3").read_bytes())
+        self.assertNotIn(b"editor-key", self.app.paths["main"].read_bytes())
         reopened = novel.Workshop(self.path)
         self.assertEqual(reopened.settings["reviewer"]["model"], "editor")
         self.assertEqual(reopened.settings["reviewer"]["key"], "")
