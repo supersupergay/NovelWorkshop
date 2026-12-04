@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS drafts_chapter ON drafts(chapter, id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 CONTEXT_LIMIT = 52_000
-BUILD_VERSION = "2026.11.14.1"
+BUILD_VERSION = "2026.12.02.1"
 HTML = Path(__file__).with_name("interface.html")
 
 

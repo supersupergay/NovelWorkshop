@@ -3,7 +3,7 @@ Dim shell, fso, root, exe, shortcut
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
-exe = fso.BuildPath(root, "NovelWorkshop_2026.11.14.1.exe")
+exe = fso.BuildPath(root, "NovelWorkshop_2026.12.02.1.exe")
 If Not fso.FileExists(exe) Then
     MsgBox "Please extract all files into the same folder.", 48, "Novel Workshop"
     WScript.Quit 1

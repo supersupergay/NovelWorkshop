@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.14.1",
+  "version": "2026.12.02.1",
   "architecture": "Windows x64",
-  "runtime": "CPython 3.13",
-  "executable": "NovelWorkshop_2026.11.14.1.exe",
-  "sha256": "c76fc0a069dc8a77d4769d6ff81d00e87a7e58f477e93f7894937cb4f3092c3c",
-  "backend_tests": 51,
+  "runtime": "CPython 3.13.5",
+  "executable": "NovelWorkshop_2026.12.02.1.exe",
+  "sha256": "8ecc4eac61b84eeecc012f96ba5a9cb13798a49c81b5d9d8e03d95a826800938",
+  "backend_tests": 65,
   "native_windows_tested": false,
   "live_provider_tested": false,
   "icon": "icon.ico",
@@ -14,5 +14,7 @@
     "md",
     "rtf",
     "html"
-  ]
+  ],
+  "runtime_source_exe_sha256": "4969fa3a3339f0c2dd68e4be07cd412438e855886a89082644b35b809bc53b2f",
+  "packaged_regression_tests": 10
 }
