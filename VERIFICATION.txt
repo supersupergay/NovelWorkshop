@@ -6,3 +6,13 @@
 Windows 包：AMD64 PE、Python 3.13 运行库、源文件和字节码一致性、ICO 资源逐项比对通过；打包入口的生成、改稿、审稿、定稿、重命名、保存、自动保存和 Word 导出冒烟检查通过。
 模型输出使用模拟服务；未使用真实厂商密钥做在线调用。
 未在原生 Windows 上实际运行 EXE。页面脚本验证不包含真实浏览器视觉和滚动布局验证。
+
+记录范围：以上为 2026.11.14.1 历史构建。旧版根 README 另有 Windows 11、Edge 和真实模型的人工测试描述，现有记录不足以将这些结果与同一 SHA-256 对应。后续 Windows CI 的验证结果按提交和 EXE 哈希保存在 verification.json。
+
+开发工作区测试版，2026-12-04
+文件：NovelWorkshop-preview.exe
+SHA-256：751e5354244bdcabd49948e99e4e3760602460c993dc9e2462140efa04c41354
+CPython 3.13.5 后端回归：72 项，70 项通过，2 项 Windows 专用测试跳过（DPAPI、8.3 路径）。
+Node 页面脚本与本地 HTTP 联动通过。Linux Chromium 实际页面通过新建项目、编辑、快捷键保存、字面量 @、双页面自动保存、流式预览与取消、重启读回。
+Windows AMD64 EXE 已构建；PE、图标、包内源码与字节码一致性以及包内入口业务冒烟测试通过。
+模型使用本地模拟服务。Windows 原生启动、Edge、DPAPI 和 8.3 路径由 Windows CI 单独记录。

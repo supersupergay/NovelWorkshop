@@ -22,7 +22,7 @@ class UpdateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.app = novel.Workshop(self.root / 'data')
 
     def action(self, action, **data):

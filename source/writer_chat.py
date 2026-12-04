@@ -3,6 +3,8 @@ import hashlib
 import json
 import re
 
+from chapters import positions
+
 from providers import AppError
 
 
@@ -84,7 +86,7 @@ def pin(db, chat, ref):
                 "label": origin + f"第 {ref['turn']} 轮 · {who}", "text": item[side]}
     number = positive(ref.get("chapter"))
     result = {"kind": kind, "chapter": number}
-    label = f"第 {number} 章"
+    label = f"第 {positions(db).get(number, number)} 章"
     if kind == "card":
         card = db.execute("SELECT number,title,goal,pacing,tags,refs FROM chapters WHERE number=?", (number,)).fetchone()
         if not card:
@@ -109,10 +111,15 @@ def pin(db, chat, ref):
     raise AppError("未知参考资料类型。")
 
 
-def expand(db, ref):
+def expand(db, ref, ordering=None):
+    data = dict(ref)
     if ref["kind"] == "draft":
-        return {**ref, "text": draft_body(db, ref["chapter"], ref["version"])}
-    return ref
+        data["text"] = draft_body(db, ref["chapter"], ref["version"])
+    if ref.get("chapter") is not None:
+        position = (ordering if ordering is not None else positions(db)).get(ref["chapter"],ref["chapter"])
+        data["chapter"] = position
+        data["label"] = re.sub(r"^第 \d+ 章", f"第 {position} 章", ref["label"])
+    return data
 
 
 def terms(text):
@@ -148,7 +155,8 @@ def chapter_mentions(text):
 
 def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting):
     """Explicit sources are indivisible. Spend the remainder on relevant history."""
-    payload["references"] = [expand(db, ref) for ref in refs]
+    ordering = positions(db)
+    payload["references"] = [expand(db, ref, ordering) for ref in refs]
     payload["discussion"] = []
     used = len(encoded(payload)) + overhead
     if used > limit:
@@ -161,14 +169,14 @@ def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting)
         overlap = len(words & terms(turn["summary"] + turn["question"]))
         same = chapter is not None and turn["chapter"] == chapter
         recent = chatting and idx > len(turns) - 4
-        named = turn["chapter"] in mentioned
+        named = ordering.get(turn["chapter"]) in mentioned
         if named or same or recent or overlap:
             ranked.append(((named, recent, same, overlap, idx), idx, turn))
     chosen = []
     for _, idx, turn in sorted(ranked, reverse=True):
-        meta = {"turn": idx, "chapter": turn["chapter"]}
+        meta = {"turn": idx, "chapter": ordering.get(turn["chapter"])}
         full = {**meta, "question": turn["question"], "reply": turn["reply"],
-                "references": [expand(db, r) for r in turn["refs"]]}
+                "references": [expand(db, r, ordering) for r in turn["refs"]]}
         for candidate in (full, {**meta, "summary": turn["summary"]}):
             cost = len(encoded(candidate)) + (2 if chosen else 0)
             if cost <= limit - used:
@@ -182,7 +190,8 @@ def preview(profile, system, schema, payload, target=None):
     # Use a character estimate across provider protocols. Include the schema envelope.
     size = len(encoded(payload)) + overhead(system, schema)
     signature = encoded([profile["provider"], profile["base"], profile["model"],
-                         profile.get("protocol"), profile.get("input_limit"), system, payload, target])
+                         profile.get("protocol"), profile.get("input_limit"), profile.get("max_tokens"),
+                         profile.get("temperature"), system, payload, target])
     return {"characters": size, "limit": profile.get("input_limit", DEFAULT_LIMIT),
             "model": profile["model"], "payload": payload,
             "token": hashlib.sha256(signature.encode()).hexdigest()}

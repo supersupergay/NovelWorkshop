@@ -156,7 +156,7 @@ class WorkshopTests(unittest.TestCase):
                 if self.path == "/writer/chat/completions":
                     manuscript = {"body": "第一段正文。"}
                     response = {"choices": [{"finish_reason": "stop", "message": {
-                        "content": "```json\n" + json.dumps(manuscript) + "\n```"}}]}
+                        "content": json.dumps(manuscript) if "task" in json.loads(body["messages"][1]["content"]) else manuscript["body"]}}]}
                 elif self.path == "/reviewer/messages":
                     issue = {"kind":"冲突", "severity":"高", "draft_quote":"第一段正文。", "source_id":"RULES",
                              "source_quote":"必须采用第一人称。", "reason":"视角未体现。", "suggestion":"调整叙事视角。"}
