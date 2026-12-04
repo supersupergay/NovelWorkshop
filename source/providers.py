@@ -203,10 +203,11 @@ class ModelStream:
             self.sealed = True
 
 
-def read_events(response, stream):
+def read_events(response, stream, protocol=None):
     lines = []
     size = 0
     complete = False
+    chat_text = False
     messages_finished = False
     for line in iter(lambda: response.readline(1_000_001), b""):
         if len(line) > 1_000_000:
@@ -223,10 +224,13 @@ def read_events(response, stream):
         data = "\n".join(lines)
         lines.clear()
         if data == "[DONE]":
+            complete |= chat_text and protocol in (None, "chat")
             break
         event = json.loads(data)
         kind = event.get("type")
         chunk = ""
+        if event.get("error"):
+            raise AppError("模型流式响应返回错误。")
         if "choices" in event:
             for choice in event["choices"][:1]:
                 delta = choice.get("delta", {})
@@ -234,6 +238,7 @@ def read_events(response, stream):
                 if delta.get("refusal") or reason not in (None, "stop", "end_turn", "eos_token"):
                     raise AppError("模型拒绝或未完整输出。")
                 chunk = delta.get("content") or ""
+                chat_text |= bool(chunk)
                 complete |= reason is not None
         elif kind == "content_block_delta" and event["delta"].get("type") == "text_delta":
             chunk = event["delta"]["text"]
@@ -248,7 +253,7 @@ def read_events(response, stream):
             chunk = event["delta"]
         elif kind == "response.completed":
             complete = event["response"].get("status") == "completed"
-        elif kind in {"response.failed","response.incomplete","response.refusal.delta","error"} or event.get("error"):
+        elif kind in {"response.failed","response.incomplete","response.refusal.delta","error"}:
             raise AppError("模型拒绝或未完整输出。")
         if chunk and stream.emit:
             stream.events.put(("delta", chunk))
@@ -261,7 +266,7 @@ def read_events(response, stream):
     return stream.text
 
 
-def request_json(url, payload, headers, timeout, proxy=False, stream=None):
+def request_json(url, payload, headers, timeout, proxy=False, stream=None, protocol=None):
     request = urllib.request.Request(url, data=None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                     headers={"Content-Type": "application/json", **headers}, method="GET" if payload is None else "POST")
     use_proxy = proxy and not local_address(urlsplit(url).hostname)
@@ -272,7 +277,7 @@ def request_json(url, payload, headers, timeout, proxy=False, stream=None):
                 stream.socket = getattr(getattr(response.fp, "raw", None), "_sock", None)
                 stream.check()
             if stream and response.headers.get_content_type() == "text/event-stream":
-                return {"stream_text": read_events(response, stream)}
+                return {"stream_text": read_events(response, stream, protocol)}
             output = json.loads(response.read(4_000_001))
     except urllib.error.HTTPError as exc:
         errors = {400: "请核对模型 ID、接口协议或模型上下文限制", 401: "密钥验证失败，请检查账号与接口区域",
@@ -524,7 +529,7 @@ def call_model(profile, role, instructions, payload, schema, test=False):
                 stream = profile.get("_stream") if schema is None else None
                 if stream:
                     body["stream"] = True
-                    options["stream"] = stream
+                    options.update(stream=stream, protocol=protocol)
                 def fetch_response():
                     return request_json(url, body, headers, timeout=60 if test else 240, **options)
                 response = stream.request(fetch_response) if stream else fetch_response()

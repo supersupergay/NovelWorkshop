@@ -119,10 +119,15 @@ def main():
             other.locator("#project-select").select_option(project)
             expect(other.locator("#body")).to_have_value("纸上有一行字。")
             other.locator("#body").fill("另一页的未保存修改")
+            await_move = """async () => {await action("move-chapter", {number:active, target:3, confirmed:true}); await load(active);}"""
+            page.evaluate(await_move)
+            expect(page.locator("#number")).to_have_value("3")
+            expect(other.locator("#number")).to_have_value("1")
             for tab in (page, other):
                 tab.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
             snapshots = [json.loads(p.read_text(encoding="utf-8")) for p in root.glob("*自动保存.novelproj")]
             assert {s["workspace"]["body"] for s in snapshots} == {"纸上有一行字。","另一页的未保存修改"}
+            assert all(s["workspace"]["number"] == "3" for s in snapshots)
             other.close()
             page.locator("#config summary").click()
             page.locator("#writer-provider").select_option("custom_endpoint")
@@ -153,6 +158,13 @@ def main():
                 page.locator("#project-save").click()
                 expect(page.locator("#status")).to_contain_text(".novelproj")
                 assert all("synthetic-ui-credential" not in p.read_text(encoding="utf-8") for p in root.glob("*.novelproj"))
+            expect(page.locator("#stream-text")).to_contain_text("尚未提交的片段")
+            if page.locator("#tab-body").is_visible():
+                page.locator("#tab-body").click()
+            page.locator("#chapter-picker summary").click()
+            page.locator("#new-card").click()
+            expect(page.locator("#stream-panel")).to_be_hidden()
+            expect(page.locator("#stream-text")).to_have_text("")
             page.close()
         with server(command, root) as url:
             page = open_page(url)

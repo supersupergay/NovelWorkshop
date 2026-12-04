@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit, quote
 import webbrowser
 
 from providers import ModelStream, AppError, PROVIDERS, ROLE_NAMES, SUFFIXES, call_model, needs_key, normalize_base, public_presets, list_models, model_id, validate_destination, normalize_endpoint, endpoint
-from projects import ProjectStore, FORMAT, MAX_PROJECT_BYTES, validate_project
+from projects import ProjectStore, FORMAT, MAX_PROJECT_BYTES, validate_project, rebase_workspace
 from exports import export_document
 import writer_chat as chat
 
@@ -117,7 +117,7 @@ def index_signature(entries):
     return hashlib.sha256(chat.encoded(entries).encode()).hexdigest()
 
 
-def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False):
+def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_chapter=None):
     rules = get_rules(db)
     ordering = chapter_store.positions(db)
     position = ordering[card["number"]]
@@ -131,7 +131,7 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False):
         row = db.execute("""SELECT c.number,c.title,c.tags,d.id,d.body,d.notes,c.canon
                           FROM chapters c LEFT JOIN drafts d ON d.id=(SELECT MAX(id) FROM drafts WHERE chapter=c.number)
                           WHERE COALESCE(c.position,c.number)<? ORDER BY COALESCE(c.position,c.number) DESC LIMIT 1""", (position,)).fetchone()
-        if row and not row["canon"] and row["id"]:
+        if row and not row["canon"] and row["id"] and fallback_chapter in (None, row["number"]):
             fallback = row["number"]
             rows = sorted([*rows, row], key=lambda entry: ordering[entry["number"]])
     by_number = {row["number"]: row for row in rows}
@@ -296,10 +296,42 @@ def write_body(settings, context, base=None, instruction=""):
     return clean_text(value, "生成正文", 80000, required=True)
 
 
+def fit_context(payload, limit, overhead, role):
+    context = payload["context"]
+    explicit = set(split_terms(context["basis"]["card"]["refs"]))
+    # Keep named sources whole. Remove optional material until the complete request fits.
+    size = len(chat.encoded(payload)) + overhead
+    while size > limit and context["chapter_index"]:
+        entry = context["chapter_index"].pop(0)
+        size -= len(chat.encoded(entry)) + (2 if context["chapter_index"] else 0)
+    context["basis"].update(index_count=len(context["chapter_index"]), index_hash=index_signature(context["chapter_index"]))
+    size = len(chat.encoded(payload)) + overhead
+    for source in reversed(context["sources"][:]):
+        if size <= limit:
+            break
+        if str(source["chapter_id"]) in explicit:
+            continue
+        excess = size - limit
+        if len(source["body"]) > excess:
+            source["body"] = source["body"][-(len(source["body"]) - excess):]
+        else:
+            context["sources"].remove(source)
+            context["basis"]["versions"].pop(str(source["chapter_id"]))
+        size = len(chat.encoded(payload)) + overhead
+    if size > limit:
+        names = "、".join(split_terms(context["card"]["refs"]))
+        raise AppError(f"预计输入 {size} 字符，超过{role}输入额度 {limit}。" + (f"指定参考章节：{names}。" if names else "") + "请调整模型输入额度或缩小引用范围。")
+
+
+def review_limit(settings):
+    return settings["reviewer"].get("input_limit", settings["writer"].get("input_limit", chat.DEFAULT_LIMIT))
+
+
 def review_body(settings, context, body):
     body = clean_text(body, "待审正文", 80000, True)
     payload = {"task": "审查下方完整 draft 正文，完成逻辑、AI痕迹、行文节奏三项审查", "draft": body,
                "draft_characters": str(len(body)), "context": context}
+    fit_context(payload, review_limit(settings), chat.overhead(REVIEWER, REVIEW_SCHEMA), "审稿")
     raw = call_model(settings["reviewer"], "reviewer", REVIEWER, payload, REVIEW_SCHEMA)
     if not isinstance(raw["issues"], list):
         raise AppError("审稿问题清单格式异常。")
@@ -433,10 +465,10 @@ class Workshop:
                 profile[field] = value
         if require_model and not profile["model"]:
             raise AppError("请填写模型 ID。")
-        if role == "writer":
+        if role == "writer" or (role == "reviewer" and data.get("input_limit") is not None):
             limit = data.get("input_limit", chat.DEFAULT_LIMIT)
             if type(limit) is not int or not 1024 <= limit <= 1_000_000:
-                raise AppError("写手输入额度须为 1024 至 1000000 之间的字符数。")
+                raise AppError(f"{ROLE_NAMES[role]}输入额度须为 1024 至 1000000 之间的字符数。")
             profile["input_limit"] = limit
         validate_destination(profile)
         return profile
@@ -486,6 +518,10 @@ class Workshop:
                 result["versions"] = [dict(row) for row in db.execute(
                     "SELECT id,parent,length(body) characters,approved, created, report IS NOT NULL AS reviewed FROM drafts WHERE chapter=? ORDER BY id DESC",
                     (number,))]
+                if result["versions"]:
+                    _, references = chapter_store.dependencies(db)
+                    for item in result["versions"]:
+                        item["cleanup_reason"] = "已定稿" if item["approved"] else "、".join(sorted(references.get(item["id"], ())))
                 chosen = selected or (result["versions"][0]["id"] if result["versions"] else None)
                 if chosen:
                     draft = dict(version(db, number, chosen))
@@ -566,7 +602,7 @@ class Workshop:
         with self.operation(project, data.get("stream_id") is not None):
             if project not in self.paths and action not in {"new-project", "import-project"}:
                 raise AppError("项目已关闭。")
-            if "layout" in data and project in self.paths and action not in {"new-project","import-project"}:
+            if "layout" in data and project in self.paths and action not in {"new-project","import-project","autosave"}:
                 with database(self.paths[project]) as db:
                     if data["layout"] != get_setting(db, "layout"):
                         raise AppError("章节顺序已在其他页面更新，请刷新后继续。")
@@ -707,29 +743,7 @@ class Workshop:
         if include_chat:
             ordering = chapter_store.positions(db)
             context.update(references=[chat.expand(db, ref, ordering) for ref in refs], discussion=[])
-        explicit = set(split_terms(card["refs"]))
-        # Keep named sources whole. Remove optional material until the complete request fits.
-        size = len(chat.encoded(payload)) + chat.overhead(WRITER, None)
-        while size > limit and context["chapter_index"]:
-            entry = context["chapter_index"].pop(0)
-            size -= len(chat.encoded(entry)) + (2 if context["chapter_index"] else 0)
-        context["basis"].update(index_count=len(context["chapter_index"]), index_hash=index_signature(context["chapter_index"]))
-        size = len(chat.encoded(payload)) + chat.overhead(WRITER, None)
-        for source in reversed(context["sources"][:]):
-            if size <= limit:
-                break
-            if str(source["chapter_id"]) in explicit:
-                continue
-            excess = size - limit
-            if len(source["body"]) > excess:
-                source["body"] = source["body"][-(len(source["body"]) - excess):]
-            else:
-                context["sources"].remove(source)
-                context["basis"]["versions"].pop(str(source["chapter_id"]))
-            size = len(chat.encoded(payload)) + chat.overhead(WRITER, None)
-        if size > limit:
-            names = "、".join(split_terms(context["card"]["refs"]))
-            raise AppError(f"预计输入 {size} 字符，超过写手输入额度 {limit}。" + (f"指定参考章节：{names}。" if names else "") + "请缩小底稿或引用范围。")
+        fit_context(payload, limit, chat.overhead(WRITER, None), "写手")
         if include_chat:
             overhead = chat.overhead(WRITER, None) + len(chat.encoded(payload)) - len(chat.encoded(context))
             query = " ".join((card["title"], card["tags"], card["goal"], instruction))
@@ -804,9 +818,12 @@ class Workshop:
                 with database(self.paths[project]) as db:
                     last = float(get_setting(db, "last_autosave", "0"))
                     previous_hash = get_setting(db, "last_autosave_hash")
+                    layout = get_setting(db, "layout")
             content = self.backup(project)
             content["workspace"] = data.get("workspace")
             validate_project(content)
+            if action == "autosave" and data.get("layout", layout) != layout and content["workspace"] is not None:
+                content["workspace"] = rebase_workspace(content["workspace"], content["chapters"], data.get("ref_chapters", {}))
             automatic = action == "autosave"
             compare_hash = previous_hash if automatic and time.time() - last < 1800 else None
             target, snapshot_hash = self.projects.save(project, content, automatic, compare_hash)
@@ -1087,7 +1104,10 @@ class Workshop:
             db.execute("BEGIN")
             card = chapter(db, number)
             row = version(db, number, identifier)
-            context = make_context(db, card)
+            basis = json.loads(row["writing_basis"]) if row["writing_basis"] else {}
+            fallback = basis.get("draft_source")
+            context = make_context(db, card, review_limit(settings), draft_fallback=bool(fallback),
+                                   fallback_chapter=fallback)
         report = review_body(settings, context, row["body"])
         with database(path) as db:
             db.execute("BEGIN IMMEDIATE")

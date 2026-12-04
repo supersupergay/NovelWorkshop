@@ -41,7 +41,7 @@ function updateButtons() {
   $("project-delete").disabled = busy || !project;
   $("comment").disabled = busy || !state.can_comment || !applied.commentator?.configured;
   for (const entry of $("chapters").querySelectorAll("button")) entry.disabled = busy;
-  for (const input of document.querySelectorAll("textarea,input,#profiles select,#profiles button")) input.disabled = busy;
+  for (const input of document.querySelectorAll("textarea,input,#profiles select,#profiles button")) input.disabled = busy || Boolean(input.dataset.cleanupReason);
   for (const id of ["next-title","next-goal"]) $(id).disabled = !project;
   $("use-next").disabled = busy || !project;
   $("insert-chapter").disabled = busy || active !== null;
@@ -71,13 +71,14 @@ async function request(path, data, params = {}) {
     throw Error("页面与程序版本不一致。请关闭旧程序，并从新版 EXE 打开的页面进入。");
   return result;
 }
-let liveStream = null;
+let liveStream = null, streamOwner = null;
 async function action(name, data) {
   const payload = {...data, layout:state.layout};
   if (!["generate","revise","selection","comment","comment-reply"].includes(name) || !$("stream-enable").checked)
     return request("action/" + name, payload);
   const id = globalThis.crypto?.randomUUID?.() ?? (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
   liveStream = id;
+  streamOwner = {project, chapter:active};
   $("stream-text").textContent = "";
   $("stream-panel").hidden = false;
   $("stream-panel").open = true;
@@ -164,6 +165,12 @@ async function load(number = null, version = null, start = false) {
   if (version !== null) params.version = version;
   state = await request("state", undefined, params);
   active = number;
+  if (!liveStream && streamOwner && (streamOwner.project !== project || streamOwner.chapter !== active)) {
+    $("stream-panel").open = false;
+    $("stream-panel").hidden = true;
+    $("stream-text").textContent = "";
+    streamOwner = null;
+  }
   paint();
   if (workspace) restoreWorkspace(workspace);
 }
@@ -407,12 +414,14 @@ function paintVersionTools() {
   $("compare").disabled = !others.length;
   $("diff-result").replaceChildren();
   $("clean-list").replaceChildren();
-  for (const v of versions.filter(v => !v.approved)) {
+  for (const v of versions) {
     const label = el("label"), check = el("input");
     check.type = "checkbox";
     check.value = v.id;
     check.dataset.characters = v.characters;
-    label.append(check, el("span", "稿件 #" + v.id + " · " + v.characters + " 字符"));
+    check.dataset.cleanupReason = v.cleanup_reason || "";
+    check.disabled = Boolean(v.cleanup_reason);
+    label.append(check, el("span", "稿件 #" + v.id + " · " + v.characters + " 字符" + (v.cleanup_reason ? " · " + v.cleanup_reason : "")));
     $("clean-list").append(label);
   }
 }
@@ -486,7 +495,10 @@ async function autosaveTick() {
   const captured = captureWorkspace();
   $("autosave-state").textContent = "正在自动保存…";
   try {
-    const result = await action("autosave", {workspace:captured});
+    const idsByPosition = new Map(state.chapters.map(c => [c.position ?? c.number, c.number]));
+    const refChapters = Object.fromEntries((captured.refs.match(/[0-9]+/g) || [])
+      .map(ref => [ref, idsByPosition.get(Number(ref)) ?? null]));
+    const result = await action("autosave", {workspace:captured, ref_chapters:refChapters});
     autosaveDue.set(savingProject, Date.now() + AUTOSAVE_MS);
     savedWorkspaces.set(savingProject, true);
     if (savingProject !== project) return;

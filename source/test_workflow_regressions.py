@@ -85,12 +85,74 @@ class Workflows(unittest.TestCase):
         self.assertEqual(state["draft"]["parent"], child)
         diff = self.act("compare", number=second, base=child, version=revision)
         self.assertEqual("".join(t for k,t in diff["changes"] if k!="delete"), "新章。续。")
-        for ch, version in ((first,prior),(second,child)):
-            with self.assertRaises(novel.AppError):
-                self.act("clean-drafts",number=ch,versions=[version],confirmed=True)
+        self.assertEqual(self.app.state("main",first)["versions"][0]["cleanup_reason"], "写作依据引用")
+        with self.assertRaises(novel.AppError):
+            self.act("clean-drafts",number=first,versions=[prior],confirmed=True)
         self.act("delete-chapter",number=inserted,confirmed=True)
         self.act("clean-drafts",number=second,versions=[revision],confirmed=True)
         self.assertEqual(self.app.state("main",second)["draft"]["id"], child)
+
+    def test_cleanup_relinks_adjacent_versions_and_preserves_import(self):
+        self.card(1)
+        parent = None
+        versions = []
+        for body in ("初稿", "二稿", "三稿", "四稿"):
+            parent = self.act("manual", number=1, version=parent, body=body)["version"]
+            versions.append(parent)
+        first, second, third, last = versions
+        self.act("approve", number=1, version=first, override=True, notes="")
+        with self.assertRaises(novel.AppError):
+            self.act("clean-drafts", number=1, versions=[second,first], confirmed=True)
+        self.assertEqual(len(self.app.state("main",1)["versions"]), 4)
+        self.act("clean-drafts", number=1, versions=[third,second], confirmed=True)
+        imported = self.act("import-project", content=self.app.backup("main"))["project"]
+        state = self.app.state(imported, 1)
+        self.assertEqual([(v["id"],v["parent"]) for v in state["versions"]], [(last,first),(first,None)])
+        self.assertEqual(state["versions"][1]["cleanup_reason"], "已定稿")
+
+    def test_review_uses_role_limit_and_version_fallback(self):
+        self.card(1)
+        reference = "长" * 55000
+        prior = self.act("manual",number=1,body=reference)["version"]
+        self.act("card",number=2,title="续章",goal="",tags="",refs="1")
+        self.app.settings["writer"]["input_limit"] = 128000
+        with patch("novel.call_model", return_value={"body":"续章正文"}):
+            draft = self.act("generate",number=2,draft_fallback=True)["version"]
+        profile = dict(role="reviewer",provider="custom_endpoint",base="http://localhost/review",model="review")
+        self.act("settings", **profile, input_limit=16000)
+        with patch("novel.call_model") as model, self.assertRaisesRegex(novel.AppError, "输入额度"):
+            self.act("review",number=2,version=draft)
+        model.assert_not_called()
+        report = {"issues":[], "logic":"完整","ai_style":"自然","pacing":"均衡","notes":""}
+        for extra in ({},{"input_limit":100000}):
+            self.act("settings", **profile, **extra)
+            with patch("novel.call_model",return_value=dict(report)) as model:
+                self.act("review",number=2,version=draft)
+            ctx = model.call_args.args[3]["context"]
+            self.assertEqual(ctx["sources"][0]["body"], reference)
+            self.assertEqual((ctx["sources"][0]["version"],ctx["sources"][0]["status"]), (prior,"未定稿"))
+        self.act("manual",number=1,version=prior,body="更新后的前章")
+        self.assertFalse(self.app.state("main",2)["draft"]["current_review"])
+        with patch("novel.call_model",return_value=dict(report)) as model:
+            self.act("review",number=2,version=draft)
+        self.assertEqual(model.call_args.args[3]["context"]["sources"][0]["body"], "更新后的前章")
+
+    def test_stale_layout_autosave_restores_renumbered_editor(self):
+        first = self.card(1)
+        second = self.card(2)
+        draft = self.act("manual",number=second,body="原文")["version"]
+        layout = self.app.state("main")["layout"]
+        workspace = dict.fromkeys(("title","goal","tags","instruction","rules","style","notes"), "")
+        workspace.update(active=second, version=draft, override=False, number="2", refs="1", body="未提交")
+        self.card(1,create=True,insert=True)
+        with self.assertRaisesRegex(novel.AppError,"顺序"):
+            self.act("manual",number=second,body="误提交",layout=layout)
+        saved = self.act("autosave",layout=layout,workspace=workspace,ref_chapters={"1":first})
+        reopened = self.act("import-project",content=json.loads(Path(saved["path"]).read_text(encoding="utf-8")))["project"]
+        restored = self.app.state(reopened,second)
+        self.assertEqual((restored["workspace"]["number"],restored["workspace"]["refs"]), ("3","2"))
+        self.assertEqual(restored["workspace"]["body"],"未提交")
+        self.assertEqual(restored["draft"]["body"],"原文")
 
     def test_quote_export_and_provider_destination(self):
         self.assertTrue(novel.contains_quote("「Ａ，回家。」", '"A,回家."'))
@@ -122,6 +184,20 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(providers.read_events(BytesIO(b"".join(map(event,events))),providers.ModelStream("id")), "正文")
         with self.assertRaises(novel.AppError):
             providers.read_events(BytesIO(event({"type":"response.output_text.delta","delta":"片段"})),providers.ModelStream("id"))
+
+    def test_done_only_chat_stream_requires_text_and_no_error(self):
+        partial = event({"choices":[{"delta":{"content":"正文"},"finish_reason":None}]})
+        done = b"data: [DONE]\n\n"
+        def read(data, protocol):
+            return providers.read_events(BytesIO(data),providers.ModelStream("id"),protocol)
+        self.assertEqual(read(partial+done, "chat"), "正文")
+        for data, protocol in [(partial,"chat"),(done,"chat"),(partial+done,"responses"),
+                               (partial+done,"messages"),
+                               (partial+event({"choices":[{"delta":{},"finish_reason":"length"}]})+done,"chat"),
+                               (partial+event({"choices":[{"delta":{"refusal":"拒绝"}}]})+done,"chat"),
+                               (partial+event({"error":{"message":"服务端失败"},"choices":[]})+done,"chat")]:
+            with self.subTest(protocol=protocol, data=data), self.assertRaises(novel.AppError):
+                read(data, protocol)
 
     def test_http_partial_cancel_and_other_project_save(self):
         release = Event()

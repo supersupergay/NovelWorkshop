@@ -49,40 +49,45 @@ def move(db, number, target, insert):
 
 
 def dependencies(db):
-    chapters, versions = set(), set()
-    def visit(obj):
+    chapters, versions = set(), {}
+
+    def protect(version, reason):
+        versions.setdefault(version, set()).add(reason)
+
+    def visit(obj, reason):
         if isinstance(obj, list):
             for item in obj:
-                visit(item)
+                visit(item, reason)
         if not isinstance(obj, dict):
             return
         if obj.get("kind") == "issue" and isinstance(obj.get("text"), str):
             try:
-                visit(json.loads(obj["text"]))
+                visit(json.loads(obj["text"]), reason)
             except ValueError:
                 pass  # Imported legacy references may contain a plain-text excerpt.
         for key, value in obj.items():
             if key in {"chapter","number","active","previous","draft_source"} and type(value) is int:
                 chapters.add(value)
             if key in {"version","latest","result","parent"} and type(value) is int:
-                versions.add(value)
+                protect(value, reason)
             if key == "versions" and isinstance(value, dict):
-                chapters.update(map(int, value))
-                versions.update(value.values())
+                for chapter, version in value.items():
+                    if re.fullmatch(r"[1-9][0-9]{0,8}", chapter) and type(version) is int:
+                        chapters.add(int(chapter))
+                        protect(version, reason)
             if key == "source_id" and isinstance(value, str):
                 match = re.fullmatch(r"C(\d+)V(\d+)", value)
                 if match:
                     chapters.add(int(match[1]))
-                    versions.add(int(match[2]))
-            visit(value)
-    for row in db.execute("SELECT report,writing_basis,parent FROM drafts"):
-        if row[2]:
-            versions.add(row[2])
-        for data in row[:2]:
-            if data:
-                visit(json.loads(data))
-    for (data,) in db.execute("SELECT value FROM settings WHERE key IN ('writer_chat','workspace')"):
-        visit(json.loads(data))
+                    protect(int(match[2]), reason)
+            visit(value, reason)
+    for report, basis in db.execute("SELECT report,writing_basis FROM drafts WHERE report IS NOT NULL OR writing_basis IS NOT NULL"):
+        if report:
+            visit(json.loads(report), "审稿报告引用")
+        if basis:
+            visit(json.loads(basis), "写作依据引用")
+    for key, data in db.execute("SELECT key,value FROM settings WHERE key IN ('writer_chat','workspace')"):
+        visit(json.loads(data), "写手聊天引用" if key == "writer_chat" else "已保存工作区引用")
     for (refs,) in db.execute("SELECT refs FROM chapters"):
         chapters.update(map(int, re.findall(r"\d+", refs)))
     return chapters, versions
@@ -100,11 +105,16 @@ def remove(db, chapter, selected=None):
         return
     if not isinstance(selected, list) or not selected or any(type(v) is not int for v in selected):
         raise AppError("请勾选要清理的稿件。")
-    for identifier in set(selected):
+    selected = sorted(set(selected))
+    for identifier in selected:
         row = db.execute("SELECT approved FROM drafts WHERE chapter=? AND id=?", (chapter, identifier)).fetchone()
         if not row or row[0] or identifier in referenced_versions:
             raise AppError(f"稿件 #{identifier} 已定稿、仍被引用或已不存在。")
     last = db.execute("SELECT MAX(id) FROM drafts").fetchone()[0]
     db.execute("""INSERT INTO settings VALUES (\x27last_draft_id\x27,?)
                   ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(settings.value AS INTEGER),?)""", (str(last), last))
-    db.executemany("DELETE FROM drafts WHERE chapter=? AND id=?", ((chapter, v) for v in set(selected)))
+    # Parent IDs precede their children. Reconnect in order, including adjacent selections.
+    for identifier in selected:
+        db.execute("""UPDATE drafts SET parent=(SELECT parent FROM drafts WHERE id=?)
+                      WHERE chapter=? AND parent=?""", (identifier, chapter, identifier))
+    db.executemany("DELETE FROM drafts WHERE chapter=? AND id=?", ((chapter, v) for v in selected))

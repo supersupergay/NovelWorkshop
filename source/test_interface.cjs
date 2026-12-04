@@ -78,6 +78,8 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  elements.get('title').value='新章节';await click('save-card');
  elements.get('body').value='尚未定稿';await click('manual');
  elements.get('override').checked=true;await click('approve');
+ const protectedVersion=elements.get('clean-list').children.find(label=>label.children[1].textContent.includes('已定稿'));
+ assert(protectedVersion.children[0].disabled);
  assert.equal(run('state.can_comment'),true);assert(elements.get('comment').disabled);
  modelServer=require('http').createServer((req,res)=>{let data='';req.on('data',part=>data+=part);req.on('end',()=>{
    const request=JSON.parse(data), input=JSON.parse(request.messages[1].content);let answer;
