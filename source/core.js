@@ -18,7 +18,7 @@ function statusText(message) {
 function renderStatus() {
   const waiting = pendingRequests.get(project)?.replying;
   const message = waiting && !latestStatus.error ? replyPendingText : latestStatus.message;
-  $("status").textContent = message;
+  $("status").textContent = latestStatus.error || waiting ? message : foregroundProgress || message;
   $("work-status").textContent = latestStatus.error ? message : foregroundProgress || message;
   $("status").dataset.tone = latestStatus.error ? "error" : "normal";
 }
@@ -48,29 +48,72 @@ let pendingRefs = [], displayedProject, displayedEpoch, chatRequest = null, refR
 let previewAction = null;
 const composers = new Map(), pendingRequests = new Map();
 let renderedChat = null;
-const panelScroll = {};
 const conversation = () => state.writer_chat || {epoch:0, turns:[]};
-function switchPanel(panel) {
-  const workspace = $("workspace"), old = workspace.dataset.panel;
-  if (panel === old) return;
-  panelScroll[old] = window.scrollY || 0;
-  workspace.dataset.panel = panel;
-  if (window.matchMedia?.("(max-width:960px)").matches)
-    window.scrollTo(0, panelScroll[panel] ?? Math.min(window.scrollY, workspace.offsetTop));
+let activeTool = "review";
+const toolPanels = {review:"review-panel", chat:"writer-panel", ledger:"ledger-panel"};
+function showPage(page) {
+  $("workspace").hidden = page !== "desk";
+  $("settings-page").hidden = page !== "settings";
+  $("commentary-section").hidden = page !== "commentary";
+  $("selection-bar").hidden = true;
+  $("home-link").setAttribute("aria-current", page === "desk" ? "page" : "false");
+  $("settings-link").setAttribute("aria-current", page === "settings" ? "page" : "false");
+
 }
-for (const panel of ["chat","body","review"]) $("tab-" + panel).onclick = () => switchPanel(panel);
+function switchPanel(panel) {
+  showPage("desk");
+  if (toolPanels[panel]) activeTool = panel;
+  const view = panel === "body" || panel === "library" ? panel : "tools";
+  $("workspace").dataset.panel = view;
+  for (const [tool, id] of Object.entries(toolPanels)) {
+    $(id).hidden = tool !== activeTool;
+    $("tab-" + tool).setAttribute("aria-pressed", String(tool === activeTool));
+  }
+  for (const mode of ["body","tools","library"]) $("tab-" + mode).setAttribute("aria-pressed", String(mode === view));
+  syncMarks();
+}
+for (const panel of ["chat","body","review","ledger","library","tools"]) $("tab-" + panel).onclick = () => switchPanel(panel);
+$("to-ledger").onclick = () => switchPanel("ledger");
+$("home-link").onclick = $("settings-back").onclick = $("commentary-back").onclick = () => switchPanel("body");
+function openSettings(section, field) {
+  showPage("settings");
+  $(section).open = true;
+  if (field) {
+    $(field).closest("details").open = true;
+    $(field).focus();
+  } else $(section).scrollIntoView({block:"start"});
+}
 function displayed(number) { return state.chapters?.find(c => c.number === Number(number))?.position ?? number; }
+$("settings-link").onclick = () => openSettings("config");
+$("project-link").onclick = () => openSettings("project-settings","project-select");
+for (const key of ["rules","style","review_requirements"]) $("open-" + key).onclick = () => openSettings("writing-settings",key);
+$("open-commentary").onclick = () => showPage("commentary");
 function paintNavigation(chapter) {
-  $("current-chapter").textContent = chapter ? "第 " + displayed(chapter.number) + " 章 · " + chapter.title : "新章节";
-  $("card-editor").open = !chapter;
+  const number = chapter ? displayed(chapter.number) : (displayed(state.chapters.at(-1)?.number) ?? 0) + 1;
+  $("chapter-number").textContent = "第 " + number + " 章";
+  $("folio-number").textContent = "CHAPTER " + String(number).padStart(2, "0");
+  $("current-chapter").textContent = chapter?.title || "新章节";
+  $("sheet-title").textContent = chapter?.title || "未命名章节";
+  $("card-editor").open = false;
+  $("card-label").textContent = chapter ? "章节卡" : "填写章节卡";
+  $("card-summary").textContent = chapter?.goal || (chapter ? "查看或编辑章节信息" : "填写本章标题、内容与节奏");
   $("chapter-search").value = "";
+  $("chapter-count").textContent = state.chapters.length;
+  let step = 0;
+  if (chapter) step = 1;
+  if (draft) step = draft.id === chapter?.canon ? 3 : 2;
+  for (let i=0; i<4; i++) {
+    const node = $("step-" + i);
+    node.className = i === step ? "current" : i < step ? "done" : "";
+    node.setAttribute("aria-current", i === step ? "step" : "false");
+  }
 }
 function navigateChapter(number) {
   if (number == null || !canNavigate()) return;
   return task("读取章节……", async () => {
     await load(number);
-    $("chapter-picker").open = false;
-    status("已打开" + $("current-chapter").textContent);
+    switchPanel("body");
+    status("已打开" + $("chapter-number").textContent + " · " + $("current-chapter").textContent);
   });
 }
 function adjacent(delta) {
@@ -82,5 +125,5 @@ $("prev-chapter").onclick = () => navigateChapter(adjacent(-1));
 $("next-chapter").onclick = () => navigateChapter(adjacent(1));
 $("chapter-search").oninput = () => {
   const query = $("chapter-search").value.trim().toLowerCase();
-  for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query);
+  for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query) && !button.title?.toLowerCase().includes(query);
 };

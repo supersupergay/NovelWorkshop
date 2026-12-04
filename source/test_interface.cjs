@@ -14,7 +14,7 @@ class Element {
  querySelectorAll(selector){let result=[];const visit=e=>{if(selector==='button'&&e.tagName==='button')result.push(e);if(selector==='input:checked'&&e.tagName==='input'&&e.checked)result.push(e);for(const c of e.children||[])visit(c);};for(const c of this.children)visit(c);return result;}
  setAttribute(name,value){this[name]=value;} focus(){} setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;} scrollIntoView(){} showModal(){this.open=true;} close(){this.open=false;this.style={};this.offsetTop=0;this.clientWidth=600;this.clientHeight=400;this.scrollTop=0;} remove(){} click(){if(!this.disabled)return this.onclick?.();}
 }
-function parse(html){let out=[];for(const m of html.matchAll(/<(input|textarea|select|button|div|p|span|a|details|dialog|label)[^>]*\bid="([^"]+)"[^>]*>/g)){const e=new Element(m[1]);e.id=m[2];e.open=/\sopen(?:\s|>)/.test(m[0]);elements.set(e.id,e);out.push(e);if(e.tagName==='select'){const o=new Element('option');e.children.push(o);}}return out;}
+function parse(html){let out=[];for(const m of html.matchAll(/<([a-z][a-z0-9]*)[^>]*\bid="([^"]+)"[^>]*>/g)){const e=new Element(m[1]);e.id=m[2];e.open=/\sopen(?:\s|>)/.test(m[0]);elements.set(e.id,e);out.push(e);if(e.tagName==='select'){const o=new Element('option');e.children.push(o);}}return out;}
 const html=cp.execFileSync(process.env.PYTHON || 'python3',[path.join(__dirname,'page.py')],{encoding:'utf8'});parse(html);
 const docEvents=new Map();
 const document={addEventListener:(name,fn)=>docEvents.set(name,fn),documentElement:new Element("html"),getElementById:id=>elements.get(id)||null,createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].filter(e=>['textarea','input'].includes(e.tagName)),body:new Element('body')};
@@ -41,6 +41,13 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('status').textContent,'后台刚完成');
  docEvents.get('click')?.();
  assert.equal(elements.get('config').open,false);
+ assert.equal(elements.get('step-0')['aria-current'],'step');
+ elements.get('tab-chat').click();
+ assert(!elements.get('writer-panel').hidden && elements.get('review-panel').hidden);
+ elements.get('tab-ledger').click();
+ assert(!elements.get('ledger-panel').hidden && elements.get('writer-panel').hidden);
+ elements.get('tab-review').click();
+ assert.equal(elements.get('status').textContent,'后台刚完成');
  assert.equal(elements.get('new-project-dialog').open,false);
  assert.equal(elements.get('comment').disabled,true);
  assert.equal(elements.get('commentary-reply-area').hidden,true);
@@ -170,6 +177,8 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
      await click('preview-close');
    }
  }
+ const chapterGroups=elements.get('chat-log').children.filter(node=>node.className==='turn-chapter');
+ assert.deepEqual(chapterGroups.map(node=>node.textContent),['第 1 章']);
  const citations=elements.get('chat-log').querySelectorAll('button');
  assert.deepEqual(citations.map(button=>button.textContent),['引用','引用']);
  const callsBeforeCiting=modelCalls;

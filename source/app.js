@@ -35,6 +35,7 @@ function hasUnsaved() {
 }
 function canNavigate() { return !hasUnsaved() || confirm("当前有未保存的编辑，继续切换？"); }
 function updateButtons() {
+  if (busy) $("selection-bar").hidden = true;
   for (const id of buttonIds) $(id).disabled = busy;
   $("version").disabled = busy || !draft;
   $("project-select").disabled = busy;
@@ -56,6 +57,7 @@ function updateButtons() {
   }
   if (!busy) {
     const same = active !== null && cardInput().number === displayed(active);
+    $("generate").disabled = !same;
     $("manual").disabled = !same;
     $("review").disabled = $("revise").disabled = $("approve").disabled = !same || !draft;
   }
@@ -173,6 +175,7 @@ async function load(number = null, version = null, start = false) {
   }
   paint();
   if (workspace) restoreWorkspace(workspace);
+  if (start) switchPanel("body");
 }
 function paint() {
   $("build-version").textContent = state.build_version + " · 本软件需用户自行配置API。";
@@ -197,12 +200,19 @@ function paint() {
   paintCommentary();
   const chapter = state.chapters.find(item => item.number === active);
   showNextPlan();
+  draft = state.draft ?? null;
   paintNavigation(chapter);
   $("chapters").replaceChildren();
   for (const item of state.chapters) {
-    const title = "第 " + displayed(item.number) + " 章 · " + item.title +
-      (item.stale ? " 〔待复核〕" : item.canon ? " 〔已定稿〕" : "");
-    const button = el("button", title, "chapter" + (item.number === active ? " selected" : ""));
+    const final = item.canon && item.canon === item.latest && !item.stale;
+    const reviewing = item.latest_reviewed || (item.stale && item.canon === item.latest);
+    const phase = final ? "定稿" : reviewing ? "审稿中" : "草稿";
+    const button = el("button", undefined, "chapter" + (item.number === active ? " selected" : ""));
+    button.title = "第 " + displayed(item.number) + " 章 · " + item.title + " · " + phase + (item.stale ? "（待复核）" : "");
+    button.setAttribute("aria-label",button.title);
+    button.setAttribute("aria-current",item.number === active ? "true" : "false");
+    button.append(el("i",undefined,"dot " + (final ? "final" : reviewing ? "review" : "")),
+      el("span",String(displayed(item.number)).padStart(2,"0"),"chapter-no"),el("span",item.title,"chapter-name"));
     button.onclick = () => navigateChapter(item.number);
     $("chapters").append(button);
   }
@@ -215,7 +225,6 @@ function paint() {
   $("insert-chapter").disabled = Boolean(chapter);
   $("move-target").value = chapter ? displayed(active) : "";
   cardBaseline = JSON.stringify(cardInput());
-  draft = state.draft ?? null;
   $("version").replaceChildren();
   for (const item of state.versions ?? []) {
     const option = el("option", "稿件 #" + item.id + (chapter?.canon === item.id ? " · 当前定稿" :
@@ -231,7 +240,7 @@ function paint() {
   $("instruction").value = "";
   $("override").checked = false;
   $("notes").value = notesBaseline = draft?.approved ? draft.notes : (draft?.report?.notes ?? "");
-  $("draft-state").textContent = draft ? "稿件 #" + draft.id + "。手动修改后请先保存为新版本。" : "";
+  paintManuscript();
   paintReview();
   paintChat();
 }
@@ -241,7 +250,12 @@ function paintReview() {
   $("review-state").textContent = !report ? "未审" : !draft.current_review ? "审稿已过期" :
     report.issues.length ? report.issues.length + " 个问题" : "未报告问题";
   $("review-state").className = "badge" + (report && (!draft.current_review || report.issues.length) ? " warn" : "");
-  if (!report) { $("issues").append(el("p", "审稿结果会显示在这里。", "hint")); return; }
+  if (!report) {
+    const empty = el("div",undefined,"empty-review");
+    empty.append(el("strong","尚无审稿意见"),el("p",draft ? "审查当前版本后，可在稿纸中定位问题。" : "保存正文版本后，即可开始审稿。"));
+    $("issues").append(empty);
+    return;
+  }
   if (report.draft_characters) $("issues").append(el("p", "本次审查正文：" + report.draft_characters + " 字符", "hint"));
   if (report.model) $("issues").append(el("p", "审稿模型 " + report.model, "hint"));
   if (!draft.current_review) $("issues").append(el("p", "章节卡、前文版本或规则有变化，请重新审查。", "hint"));
@@ -251,11 +265,13 @@ function paintReview() {
   }
   report.issues.forEach((issue, index) => {
     const box = el("article", undefined, "issue");
+    box.id = "issue-" + index;
+    box.tabIndex = -1;
     const label = el("label");
     const check = document.createElement("input");
     check.type = "checkbox";
     check.dataset.issue = index;
-    label.append(check, el("span", issue.severity + " · " + issue.kind));
+    label.append(check, el("span", "#" + (index+1) + "　" + issue.severity + " · " + issue.kind));
     box.append(label, el("p", issue.reason), el("p", "建议：" + issue.suggestion));
     if (issue.draft_quote) {
       const quote = el("p", (issue.draft_verified ? "草稿引文｜" : "草稿引文未找到｜") + issue.draft_quote, "quote");
@@ -316,6 +332,9 @@ function paintReview() {
 function paintCommentary() {
   const comment = state.commentary;
   $("commentary-body").textContent = comment?.body || "尚未进行定稿评论。";
+  $("letter-project").textContent = state.project_name || "定稿评论";
+  $("letter-sign").textContent = comment ? "—— " + comment.model : "";
+  $("discussion-empty").hidden = Boolean(comment);
   $("commentary-reply-area").hidden = !comment;
   $("commentary-discussion").replaceChildren();
   for (const message of comment?.messages || []) {
@@ -383,6 +402,7 @@ async function keepEdits(number, id) {
   if (unsavedCard) for (const [key, value] of Object.entries(unsavedCard)) $(key).value = value;
   $("instruction").value = instruction;
   $("override").checked = override;
+  paintManuscript();
 }
 function countWords() {
   const area = $("body"), text = area.value;
@@ -393,7 +413,6 @@ function countWords() {
     (text.match(/\p{Script=Han}/gu) || []).length + " · 选中 " + [...selected].length + " · 全书最新稿 " + latest + " · 全书已定稿 " + total + " 字符";
 }
 $("body").onselect = countWords;
-$("body").addEventListener?.("input", countWords);
 document.addEventListener("selectionchange", countWords);
 document.addEventListener("keydown", event => {
   if (event.isComposing || event.keyCode === 229 || !event.ctrlKey || event.repeat) return;
@@ -456,7 +475,7 @@ function updateExport() {
 for (const id of ["export-format","export-scope","export-indent","export-compact"]) $(id).onchange = updateExport;
 function setNight(night) {
   document.documentElement.dataset.theme = night ? "night" : "day";
-  $("theme-toggle").textContent = night ? "常规模式" : "夜晚模式";
+  $("theme-label").textContent = $("theme-toggle").title = night ? "常规模式" : "夜晚模式";
   $("theme-toggle").setAttribute("aria-pressed", String(night));
 }
 try { setNight(localStorage.getItem("novel-workshop-theme") === "night"); } catch { setNight(false); }
@@ -513,7 +532,7 @@ setInterval(autosaveTick, 1000);
 $("new-card").onclick = () => {
   if (canNavigate()) task("打开空白章节卡……", async () => {
     await load();
-    $("chapter-picker").open = false;
+    switchPanel("body");
     $("card-editor").open = true;
     $("title").focus();
     status("填写并保存新的章节卡。");
@@ -542,6 +561,7 @@ $("use-next").onclick = () => {
     await load();
     $("title").value = plan.title;
     $("goal").value = plan.goal;
+    switchPanel("body");
     $("next-title").value = $("next-goal").value = "";
     $("card-editor").open = true;
   });
@@ -571,6 +591,7 @@ function restoreWorkspace(value) {
   $("override").checked = value.override;
   $("commentator-persona").value = value.commentator_persona ?? state.commentator_persona ?? "";
   $("comment-reply").value = value.comment_reply ?? "";
+  paintManuscript();
 }
 $("project-select").onchange = () => {
   const next = $("project-select").value;
@@ -628,7 +649,7 @@ $("comment").onclick = () => {
     state.commentary_stale = false;
     $("comment-reply").value = "";
     paintCommentary();
-    status("定稿评论已完成，显示在页面最下方。");
+    status("定稿评论已完成。");
   });
 };
 $("send-comment-reply").onclick = () => task("评论者正在回复…", async () => {
@@ -706,7 +727,7 @@ $("save-rules").onclick = () => task("保存规则……", async () => {
 $("save-card").onclick = () => task("保存章节卡……", async () => {
   const input = cardInput();
   if (active === null && !$("insert-chapter").checked && state.chapters.some(item => displayed(item.number) === input.number)) {
-    throw Error("这个章号已存在，请从顶部选择该章编辑。");
+    throw Error("这个章号已存在，请从目录选择该章编辑。");
   }
   const saved = await action("card", {...input, number:active ?? input.number, display_refs:true, create:active === null, insert:$("insert-chapter").checked});
   cardBaseline = JSON.stringify(input);
@@ -761,5 +782,5 @@ window.addEventListener("beforeunload", event => {
 });
 task("正在加载……", async () => {
   await load(null, null, true);
-  status(project ? "请自行配置 API，保存章节卡后开始写作。" : "请新建项目或从本地读取项目。");
+  status(project ? (active ? "写作台已就绪。" : "打开章节卡，填写并保存第一章。") : "请新建项目或从本地读取项目。");
 });

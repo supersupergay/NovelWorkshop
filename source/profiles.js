@@ -1,7 +1,7 @@
 function buildProfiles() {
   for (const [role, title] of Object.entries(roles)) {
     const section = el("section", undefined, "profile");
-    section.innerHTML = `<h3>${title}模型</h3>
+    section.innerHTML = `<div class="connection"><h3>${title}模型</h3><span id="${role}-connection" class="badge"></span></div>
       <label>服务商<select id="${role}-provider"></select></label>
       <label>服务商模型列表<select id="${role}-models"><option value="">先获取模型列表，或在下方手动填写</option></select></label>
       <label>模型 ID（可手动填写）<input id="${role}-model" autocomplete="off" placeholder="选择列表中的模型，或粘贴控制台的模型 ID"></label>
@@ -28,6 +28,7 @@ function buildProfiles() {
       $(role + "-provider").append(option);
     }
     paintProfile(role, state.settings[role]);
+    section.oninput = () => connectionStatus(role,"待应用");
     $(role + "-provider").onchange = () => {
       const preset = state.providers[$(role + "-provider").value];
       $(role + "-protocol").value = preset.suffix === "/responses" ? "responses" : preset.suffix === "/messages" ? "messages" : "chat";
@@ -75,7 +76,15 @@ function buildProfiles() {
       const profile = await action("settings", {role, ...profileInput(role), key:$(role + "-key").value});
       paintProfile(role, profile);
       status("正在测试 " + profile.base.split("?")[0] + state.providers[profile.provider].suffix);
-      const result = await action("test-provider", {role});
+      connectionStatus(role,"测试中");
+      let result;
+      try {
+        result = await action("test-provider", {role});
+        connectionStatus(role,"已连接");
+      } catch (error) {
+        connectionStatus(role,"连接失败");
+        throw error;
+      }
       status(title + "连接成功。实际请求地址：" + result.endpoint);
     });
     $(role + "-clear").onclick = () => task("清除" + title + "密钥……", async () => {
@@ -111,8 +120,14 @@ function profileInput(role) {
     proxy:$(role+"-proxy").checked, remember:$(role+"-remember").checked,
     model:$(role + "-model").value.trim(), ...(role === "writer" || limit ? {input_limit:Number(limit)} : {}), protocol:$(role + "-protocol").value};
 }
+function connectionStatus(role, message) {
+  const badge = $(role + "-connection");
+  badge.textContent = message;
+  badge.className = "badge" + (message === "连接失败" ? " warn" : "");
+}
 function paintProfile(role, profile) {
   if (role === "reviewer") $("reviewer-limit").value = profile.input_limit ?? "";
+  connectionStatus(role, profile.configured ? "待测试" : "未配置");
   if (role === "writer") {
     profile.input_limit ??= 52000;
     $("writer-limit").value = profile.input_limit;
@@ -134,7 +149,7 @@ function requireAppliedProfiles(selected, ignoreKey = false) {
     const form = profileInput(role);
     if ((role === "reviewer" && form.input_limit !== applied[role].input_limit) || Object.entries(form).some(([field, value]) => value !== applied[role][field])
         || (!ignoreKey && $(role + "-key").value)) {
-      $("config").open = true;
+      openSettings("config");
       throw Error("请先应用" + roles[role] + "模型设置。");
     }
   }

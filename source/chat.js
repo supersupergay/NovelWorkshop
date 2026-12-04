@@ -152,17 +152,20 @@ function paintChat() {
     renderStatus();
     renderedChat = null;
   }
-  const revision = data.turns.length;
+  const revision = data.turns.length + "/" + (state.layout || "");
   if (renderedChat === revision) { paintPending(); return; }
   renderedChat = revision;
   const top = log.scrollTop, atEnd = log.scrollHeight - log.clientHeight - top < 12;
   log.replaceChildren();
   if (!data.turns.length) log.append(el("p", "可以在这里讨论、试写。正式写作请在正文栏生成，或到章节审稿栏改稿。", "hint"));
   for (const [index, t] of data.turns.entries()) {
+    if (!index || data.turns[index-1].chapter !== t.chapter) {
+      log.append(el("h3", t.chapter ? "第 " + displayed(t.chapter) + " 章" : "全书讨论", "turn-chapter"));
+    }
     for (const side of ["question","reply"]) {
       const author = side === "question";
       const bubble = el("article", undefined, "chat-turn" + (author ? " user" : ""));
-      bubble.append(el("strong", author ? "作者" + (t.chapter ? " · 第 " + displayed(t.chapter) + " 章" : "") : "写手 · " + t.model), el("p", t[side]));
+      bubble.append(el("strong", author ? "作者" : "写手 · " + t.model), el("p", t[side]));
       if (author) for (const ref of t.refs) bubble.append(ref.text ? details(ref.label, ref.text) : el("span", ref.label, "badge"));
       if (!author && t.result) bubble.append(el("span", "已保存为稿件 #" + t.result, "badge"));
       const cite = el("button", "引用", "ref-button");
