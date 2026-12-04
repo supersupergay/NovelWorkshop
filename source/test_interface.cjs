@@ -27,8 +27,14 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
 (async()=>{
  url=await new Promise((resolve,reject)=>{proc.stdout.on('data',chunk=>{const match=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]+/);if(match)resolve(match[0]);});proc.on('error',reject);proc.on('exit',code=>reject(Error('server exited '+code)));});
  run(html.split('<script>')[1].split('</script>')[0]);await wait();
- run('status("上次失败",true)');docEvents.get('input')?.();
- assert.equal(elements.get('status').dataset.tone,'error');
+ run('status("上次失败",true)');
+ for (const event of ['input','change','click']) {
+   docEvents.get(event)?.();
+   assert.equal(elements.get('status').dataset.tone,'error',event);
+   assert.equal(elements.get('status').textContent,'上次失败',event);
+ }
+ await run('task("", async () => {})');
+ assert.equal(elements.get('status').dataset.tone,'normal');
  run('status("离开前失败",true)');document.hidden=true;docEvents.get('visibilitychange')();
  document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'离开前失败');
  document.hidden=true;docEvents.get('visibilitychange')();run('status("后台刚完成",true)');
