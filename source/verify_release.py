@@ -8,6 +8,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 from build_windows import read_archive
+from page import render
 
 exe = Path(sys.argv[1])
 bootloader, entries, library = read_archive(exe)
@@ -17,9 +18,9 @@ assert struct.unpack_from('<H', bootloader, pe+4)[0] == 0x8664
 assert library == 'python313.dll'
 contents = {name: data for name, _, data in entries}
 source = Path(__file__).parent
-files=('interface.html', 'projects.py', 'writer_chat.py', 'providers.py', 'exports.py', 'icon.ico')
+files=('interface.html', 'credentials.py', 'page.py', 'chapters.py', 'projects.py', 'writer_chat.py', 'providers.py', 'exports.py', 'icon.ico')
 for name in files:
-    assert contents[name] == (source/name).read_bytes(), name
+    assert contents[name] == (render(source) if name == 'interface.html' else (source/name).read_bytes()), name
 assert marshal.loads(contents['novel']) == compile((source/'novel.py').read_bytes(), 'novel.py', 'exec')
 # Inspect the independently-addressable PE resource tree and compare every icon
 # image with the source ICO, instead of only testing the appended Python bundle.
