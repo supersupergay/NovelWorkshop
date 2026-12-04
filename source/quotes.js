@@ -40,7 +40,6 @@ function syncMarks() {
 function paintManuscript() {
   const area = $("body"), marks = $("body-marks"), text = area.value;
   countWords();
-  $("draft-state").textContent = draftChanged() ? "已编辑 · 待保存" : draft ? "稿件 #" + draft.id : "尚未保存稿件";
   $("selection-bar").hidden = true;
   marks.replaceChildren();
   issueRanges = [];
@@ -66,7 +65,6 @@ function showSelectionTools(event) {
   if (event?.key === "Escape" || busy || document.activeElement !== area || area.selectionStart === area.selectionEnd) return;
   const hasVersion = Boolean(draft) && !draftChanged();
   $("chat-selection").disabled = !hasVersion;
-  $("selection-revise").disabled = !hasVersion;
   $("selection-hint").hidden = hasVersion;
   const links = $("matching-issues");
   links.replaceChildren();
@@ -110,14 +108,6 @@ document.addEventListener("keydown", event => {
 });
 window.addEventListener("resize", () => { syncMarks(); $("selection-bar").hidden = true; });
 if (window.ResizeObserver) new ResizeObserver(syncMarks).observe($("body"));
-$("selection-revise").onclick = () => {
-  if (!selectedReference()) return;
-  switchPanel("review");
-  if (revisionInstruction().trim()) return $("revise-selection").click();
-  $("instruction").focus();
-  status("请填写改稿指令，点击「只改选段」预览本次改写。");
-};
-
 function locateQuote(quote) {
   switchPanel("body");
   const area = $("body"), text = area.value, ranges = quoteRanges(text, quote);

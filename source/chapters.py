@@ -93,6 +93,12 @@ def dependencies(db):
     return chapters, versions
 
 
+def cleanup_reason(identifier, approved, canon, references):
+    if identifier == canon or (approved and (canon is None or identifier > canon)):
+        return "已定稿"
+    return "、".join(sorted(references.get(identifier, ())))
+
+
 def remove(db, chapter, selected=None):
     referenced_chapters, referenced_versions = dependencies(db)
     if selected is None:
@@ -106,10 +112,14 @@ def remove(db, chapter, selected=None):
     if not isinstance(selected, list) or not selected or any(type(v) is not int for v in selected):
         raise AppError("请勾选要清理的稿件。")
     selected = sorted(set(selected))
+    canon = db.execute("SELECT canon FROM chapters WHERE number=?", (chapter,)).fetchone()[0]
     for identifier in selected:
         row = db.execute("SELECT approved FROM drafts WHERE chapter=? AND id=?", (chapter, identifier)).fetchone()
-        if not row or row[0] or identifier in referenced_versions:
-            raise AppError(f"稿件 #{identifier} 已定稿、仍被引用或已不存在。")
+        if not row:
+            raise AppError(f"稿件 #{identifier} 已不存在。")
+        reason = cleanup_reason(identifier, row[0], canon, referenced_versions)
+        if reason:
+            raise AppError(f"稿件 #{identifier} 无法清理（{reason}）。")
     last = db.execute("SELECT MAX(id) FROM drafts").fetchone()[0]
     db.execute("""INSERT INTO settings VALUES (\x27last_draft_id\x27,?)
                   ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(settings.value AS INTEGER),?)""", (str(last), last))

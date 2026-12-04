@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS drafts_chapter ON drafts(chapter, id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 CONTEXT_LIMIT = 52_000
-BUILD_VERSION = "2026.12.02.1"
+BUILD_VERSION = "2026.12.05.1"
 HTML = Path(__file__).with_name("interface.html")
 
 
@@ -490,7 +490,10 @@ class Workshop:
 
     def state(self, project, number=None, selected=None):
         if not project:
-            return {"rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
+            with database(self.profile_path) as db:
+                fonts = json.loads(get_setting(db, "fonts", "{}"))
+                palette = get_setting(db, "night_palette", "forest")
+            return {"fonts":fonts, "night_palette":palette, "rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
                     "auto_review":True, "chat_style":"", "commentator_persona":"", "workspace":None, "save_directory":"",
                     "can_comment":False, "commentary_stale":False, "commentary_token":"", "providers":public_presets(),
                     "build_version":BUILD_VERSION, "project_id":"", "projects":self.projects.entries(), "project_name":"",
@@ -521,8 +524,9 @@ class Workshop:
                     (number,))]
                 if result["versions"]:
                     _, references = chapter_store.dependencies(db)
+                    canon = chapter(db, number)["canon"]
                     for item in result["versions"]:
-                        item["cleanup_reason"] = "已定稿" if item["approved"] else "、".join(sorted(references.get(item["id"], ())))
+                        item["cleanup_reason"] = chapter_store.cleanup_reason(item["id"], item["approved"], canon, references)
                 chosen = selected or (result["versions"][0]["id"] if result["versions"] else None)
                 if chosen:
                     draft = dict(version(db, number, chosen))
@@ -540,6 +544,8 @@ class Workshop:
         result["commentary_token"] = self.comment_token(result["commentary"])
         with database(self.profile_path) as db:
             result["night_mode"] = get_setting(db, "night_mode", "false") == "true"
+            result["fonts"] = json.loads(get_setting(db, "fonts", "{}"))
+            result["night_palette"] = get_setting(db, "night_palette", "forest")
         result["providers"] = public_presets()
         result["build_version"] = BUILD_VERSION
         result["projects"] = self.projects.entries()
@@ -591,6 +597,29 @@ class Workshop:
             lock.release()
 
     def action(self, project, action, data, emit=None):
+        if action == "fonts":
+            fonts = data.get("fonts")
+            if not isinstance(fonts, dict) or set(fonts) != {"body", "chat", "comment"}:
+                raise AppError("请分别设置正文、聊天和定稿评论的字体。")
+            for setting in fonts.values():
+                if (not isinstance(setting, dict) or set(setting) - {"family", "size", "line_height"}
+                        or setting.get("family") not in ("song", "sans", "kai", "fang", "mono")
+                        or type(setting.get("size")) is not int or not 10 <= setting["size"] <= 48):
+                    raise AppError("请选择有效字体，字号须为 10 至 48 的整数。")
+                if "line_height" in setting:
+                    line_height = setting["line_height"]
+                    if type(line_height) not in (int, float) or not 1 <= line_height <= 4:
+                        raise AppError("行间距须为 1 至 4 倍。")
+            with database(self.profile_path) as db:
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('fonts',?)", (json.dumps(fonts),))
+            return {"fonts": fonts}
+        if action == "night-palette":
+            palette = data.get("palette")
+            if palette not in ("forest", "charcoal", "blue", "coffee"):
+                raise AppError("请选择有效的夜间颜色。")
+            with database(self.profile_path) as db:
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('night_palette',?)", (palette,))
+            return {"palette": palette}
         if action == "chat-send":
             return self.send_chat(project, data)
         if action == "cancel-stream":
@@ -1156,7 +1185,7 @@ def handler(workshop, token):
             project = query.get("project", ["main"])[0]
             if route == "state" and project not in workshop.paths:
                 project = next(iter(workshop.paths), "")
-            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "progress"}:
+            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/fonts", "action/night-palette", "progress"}:
                 raise AppError("项目无效。")
             if not post and route == "progress":
                 return self.json_response(200, workshop.progress.get(project, {"stage":"idle", "message":""}))

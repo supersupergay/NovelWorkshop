@@ -110,6 +110,29 @@ class Workflows(unittest.TestCase):
         self.assertEqual([(v["id"],v["parent"]) for v in state["versions"]], [(last,first),(first,None)])
         self.assertEqual(state["versions"][1]["cleanup_reason"], "已定稿")
 
+    def test_superseded_final_cleanup_still_checks_canon_and_references(self):
+        self.card(1)
+        old = self.act("manual", number=1, body="旧正文")["version"]
+        self.act("approve", number=1, version=old, override=True, notes="旧台账")
+        self.card(2)
+        with patch("novel.call_model", return_value={"body":"续章"}):
+            child = self.act("generate", number=2)["version"]
+        new = self.act("manual", number=1, version=old, body="新正文")["version"]
+        self.act("approve", number=1, version=new, override=True, notes="新台账")
+        versions = self.app.state("main",1)["versions"]
+        self.assertEqual(versions[1]["cleanup_reason"], "写作依据引用")
+        with self.assertRaises(novel.AppError):
+            self.act("clean-drafts", number=1, versions=[old], confirmed=True)
+        self.act("clean-drafts", number=2, versions=[child], confirmed=True)
+        self.assertEqual(self.app.state("main",1)["versions"][1]["cleanup_reason"], "")
+        with self.assertRaises(novel.AppError):
+            self.act("clean-drafts", number=1, versions=[old,new], confirmed=True)
+        self.act("clean-drafts", number=1, versions=[old], confirmed=True)
+        state = self.app.state("main",1)
+        self.assertEqual([(v["id"], v["parent"]) for v in state["versions"]], [(new,None)])
+        self.assertEqual(state["chapters"][0]["canon"], new)
+        self.assertEqual(state["draft"]["notes"], "新台账")
+
     def test_review_uses_role_limit_and_version_fallback(self):
         self.card(1)
         reference = "长" * 55000

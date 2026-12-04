@@ -149,7 +149,7 @@ function requireAppliedProfiles(selected, ignoreKey = false) {
     const form = profileInput(role);
     if ((role === "reviewer" && form.input_limit !== applied[role].input_limit) || Object.entries(form).some(([field, value]) => value !== applied[role][field])
         || (!ignoreKey && $(role + "-key").value)) {
-      openSettings("config");
+      openSettings();
       throw Error("请先应用" + roles[role] + "模型设置。");
     }
   }

@@ -219,8 +219,6 @@ function updateChatButtons() {
   $("chat-version").disabled = $("chat-selection").disabled = locked || !draft;
   $("revision-preview").disabled = $("revise-selection").disabled = locked || !draft;
   $("write-preview").disabled = locked || !active;
-  $("prev-chapter").disabled = locked || !adjacent(-1);
-  $("next-chapter").disabled = locked || !adjacent(1);
 }
 async function sendChat(show) {
   if (busy || chatRequest) return;
