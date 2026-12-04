@@ -64,6 +64,30 @@ def basis(value):
         integer(version)
 
 
+def rebase_workspace(workspace, chapters, references):
+    """Translate the validated editor snapshot's display numbers after another tab reorders the book."""
+    positions = {c["number"]: c.get("position", c["number"]) for c in chapters}
+    occupied = set(positions.values())
+
+    def display_reference(match):
+        ref = match[0]
+        if isinstance(references, dict) and ref in references:
+            chapter_id = references[ref]
+            if type(chapter_id) is int and chapter_id in positions:
+                return str(positions[chapter_id])
+            if chapter_id is None and int(ref) not in occupied:
+                return ref
+        raise AppError("参考章号已变动，无法确认编辑中的引用。请核对章号后保存。")
+
+    updated = dict(workspace)
+    if updated["active"] is not None:
+        updated["number"] = str(positions[updated["active"]])
+    updated["refs"] = re.sub(r"[0-9]+", display_reference, updated["refs"])
+    if len(updated["refs"]) > 200:
+        raise AppError("重新编号后参考章节超过 200 字符，请核对后保存。")
+    return updated
+
+
 def validate_workspace(value, chapters, drafts, conversation=None):
     if value is None:
         return None

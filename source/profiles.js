@@ -5,7 +5,7 @@ function buildProfiles() {
       <label>服务商<select id="${role}-provider"></select></label>
       <label>服务商模型列表<select id="${role}-models"><option value="">先获取模型列表，或在下方手动填写</option></select></label>
       <label>模型 ID（可手动填写）<input id="${role}-model" autocomplete="off" placeholder="选择列表中的模型，或粘贴控制台的模型 ID"></label>
-      ${role === "writer" ? '<label>预计输入额度（字符，按模型上下文调整）<input id="writer-limit" type="number" min="1024" max="1000000"></label>' : ""}
+      ${role === "writer" ? '<label>预计输入额度（字符，按模型上下文调整）<input id="writer-limit" type="number" min="1024" max="1000000"></label>' : role === "reviewer" ? '<label>预计输入额度（字符）<input id="reviewer-limit" type="number" min="1024" max="1000000" placeholder="留空沿用写手额度"></label>' : ""}
       <label>最大输出 token（留空采用接口默认值）<input type="number" min="1" id="${role}-max_tokens"></label>
       <label>温度（可留空）<input type="number" min="0" max="2" step="0.1" id="${role}-temperature"></label>
       <label><input type="checkbox" id="${role}-proxy"> 允许系统代理访问公网 API</label>
@@ -104,13 +104,15 @@ function clearModels(role) {
   $(role + "-models").replaceChildren(option);
 }
 function profileInput(role) {
+  const limit = role === "commentator" ? "" : $(role + "-limit").value;
   return {provider:$(role + "-provider").value, base:$(role + "-base").value.trim(),
     max_tokens:$(role+"-max_tokens").value ? Number($(role+"-max_tokens").value) : null,
     temperature:$(role+"-temperature").value ? Number($(role+"-temperature").value) : null,
     proxy:$(role+"-proxy").checked, remember:$(role+"-remember").checked,
-    model:$(role + "-model").value.trim(), ...(role === "writer" ? {input_limit:Number($("writer-limit").value)} : {}), protocol:$(role + "-protocol").value};
+    model:$(role + "-model").value.trim(), ...(role === "writer" || limit ? {input_limit:Number(limit)} : {}), protocol:$(role + "-protocol").value};
 }
 function paintProfile(role, profile) {
+  if (role === "reviewer") $("reviewer-limit").value = profile.input_limit ?? "";
   if (role === "writer") {
     profile.input_limit ??= 52000;
     $("writer-limit").value = profile.input_limit;
@@ -130,7 +132,7 @@ function paintProfile(role, profile) {
 function requireAppliedProfiles(selected, ignoreKey = false) {
   for (const role of selected) {
     const form = profileInput(role);
-    if (Object.entries(form).some(([field, value]) => value !== applied[role][field])
+    if ((role === "reviewer" && form.input_limit !== applied[role].input_limit) || Object.entries(form).some(([field, value]) => value !== applied[role][field])
         || (!ignoreKey && $(role + "-key").value)) {
       $("config").open = true;
       throw Error("请先应用" + roles[role] + "模型设置。");
