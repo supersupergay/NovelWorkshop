@@ -1,5 +1,6 @@
 """Local project catalog and portable, validated JSON project files."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -39,8 +40,14 @@ def integer(value):
 
 
 def basis(value):
-    if not isinstance(value, dict) or set(value) - {"rules", "previous", "card", "versions", "writing_style", "review_requirements"}:
+    if not isinstance(value, dict) or set(value) - {"rules", "previous", "draft_source", "position", "index_count", "index_hash", "card", "versions", "writing_style", "review_requirements"}:
         raise ValueError("invalid basis")
+    for field in ("draft_source","position"):
+        if field in value:
+            integer(value[field])
+    if "index_count" in value or "index_hash" in value:
+        if type(value.get("index_count")) is not int or not 0 <= value["index_count"] <= 100 or not re.fullmatch("[a-f0-9]{64}", value.get("index_hash", "")):
+            raise ValueError("invalid chapter index")
     text(value["rules"], 16000)
     text(value.get("writing_style", ""), 12000)
     text(value.get("review_requirements", ""), 12000)
@@ -57,6 +64,30 @@ def basis(value):
         integer(version)
 
 
+def rebase_workspace(workspace, chapters, references):
+    """Translate the validated editor snapshot's display numbers after another tab reorders the book."""
+    positions = {c["number"]: c.get("position", c["number"]) for c in chapters}
+    occupied = set(positions.values())
+
+    def display_reference(match):
+        ref = match[0]
+        if isinstance(references, dict) and ref in references:
+            chapter_id = references[ref]
+            if type(chapter_id) is int and chapter_id in positions:
+                return str(positions[chapter_id])
+            if chapter_id is None and int(ref) not in occupied:
+                return ref
+        raise AppError("参考章号已变动，无法确认编辑中的引用。请核对章号后保存。")
+
+    updated = dict(workspace)
+    if updated["active"] is not None:
+        updated["number"] = str(positions[updated["active"]])
+    updated["refs"] = re.sub(r"[0-9]+", display_reference, updated["refs"])
+    if len(updated["refs"]) > 200:
+        raise AppError("重新编号后参考章节超过 200 字符，请核对后保存。")
+    return updated
+
+
 def validate_workspace(value, chapters, drafts, conversation=None):
     if value is None:
         return None
@@ -65,6 +96,12 @@ def validate_workspace(value, chapters, drafts, conversation=None):
         value.setdefault("review_requirements", "")
         value.setdefault("commentator_persona", "")
         value.setdefault("comment_reply", "")
+    if isinstance(value, dict) and "next_plan" in value:
+        plan = value["next_plan"]
+        if not isinstance(plan, dict) or set(plan) != {"title","goal"}:
+            raise ValueError("invalid next chapter")
+        text(plan["title"], 200)
+        text(plan["goal"], 12000)
     if isinstance(value, dict) and "chat_composer" in value:
         composer = value["chat_composer"]
         if not isinstance(composer, dict) or set(composer) != {"epoch", "text", "refs"}:
@@ -91,7 +128,7 @@ def validate_workspace(value, chapters, drafts, conversation=None):
                 writer_chat.get_turn(conversation, ref["turn"])
                 if ref["side"] not in ("question", "reply"):
                     raise ValueError("invalid pending message")
-    if not isinstance(value, dict) or set(value) - {"chat_composer"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
+    if not isinstance(value, dict) or set(value) - {"chat_composer","next_plan"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
         raise ValueError("invalid workspace")
     if value["active"] is not None and value["active"] not in chapters:
         raise ValueError("unknown workspace chapter")
@@ -145,15 +182,19 @@ def validate_project(value):
             raise ValueError("too many chapters")
         if not isinstance(value["drafts"], list) or len(value["drafts"]) > 200000:
             raise ValueError("too many drafts")
-        chapters, drafts = {}, {}
+        chapters, drafts, positions = {}, {}, set()
         for card in value["chapters"]:
             if not isinstance(card, dict):
                 raise ValueError("invalid chapter")
             card.setdefault("pacing", "")
             text(card["pacing"], 6000)
-            if set(card) != {"number", "title", "goal", "tags", "refs", "canon", "pacing"}:
+            if set(card) - {"position"} != {"number", "title", "goal", "tags", "refs", "canon", "pacing"}:
                 raise ValueError("invalid chapter")
             number = integer(card["number"])
+            position = integer(card["position"]) if card.get("position") is not None else number
+            if position in positions:
+                raise ValueError("duplicate chapter position")
+            positions.add(position)
             if number in chapters:
                 raise ValueError("duplicate chapter")
             for key, limit in (("title", 200), ("goal", 12000), ("tags", 1000), ("refs", 200)):
@@ -163,7 +204,7 @@ def validate_project(value):
                 raise ValueError("invalid references")
             chapters[number] = card
         for draft in value["drafts"]:
-            if set(draft) != {"id", "chapter", "body", "notes", "report", "writing_basis", "approved", "created"}:
+            if set(draft) - {"parent"} != {"id", "chapter", "body", "notes", "report", "writing_basis", "approved", "created"}:
                 raise ValueError("invalid draft")
             identifier = integer(draft["id"])
             if identifier in drafts or integer(draft["chapter"]) not in chapters:
@@ -200,6 +241,11 @@ def validate_project(value):
                     if any(type(issue[key]) is not bool for key in ("draft_verified", "source_verified")):
                         raise ValueError("invalid verification")
             drafts[identifier] = draft
+        for draft in drafts.values():
+            if draft.get("parent") is not None:
+                parent = drafts[integer(draft["parent"])]
+                if parent["id"] >= draft["id"] or parent["chapter"] != draft["chapter"]:
+                    raise ValueError("invalid base version")
         for card in chapters.values():
             canon = card["canon"]
             if canon is not None:
@@ -286,13 +332,13 @@ class ProjectStore:
             if content is not None:
                 with connection(path) as db:
                     db.execute("PRAGMA foreign_keys=ON")
-                    db.executemany("INSERT INTO chapters(number,title,goal,tags,refs,canon,pacing) VALUES (:number,:title,:goal,:tags,:refs,:canon,:pacing)", content["chapters"])
+                    db.executemany("INSERT INTO chapters(number,title,goal,tags,refs,canon,pacing,position) VALUES (:number,:title,:goal,:tags,:refs,:canon,:pacing,:position)", ({"position":None, **c} for c in content["chapters"]))
                     for original in content["drafts"]:
-                        draft = dict(original)
+                        draft = {"parent": None, **original}
                         for key in ("report", "writing_basis"):
                             if draft[key] is not None:
                                 draft[key] = json.dumps(draft[key], ensure_ascii=False)
-                        db.execute("INSERT INTO drafts(id,chapter,body,notes,report,writing_basis,approved,created) VALUES (:id,:chapter,:body,:notes,:report,:writing_basis,:approved,:created)", draft)
+                        db.execute("INSERT INTO drafts(id,chapter,body,notes,report,writing_basis,approved,created,parent) VALUES (:id,:chapter,:body,:notes,:report,:writing_basis,:approved,:created,:parent)", draft)
                     db.executemany("INSERT INTO settings VALUES (?,?)", [("rules", content["rules"]), ("style", content["style"]), ("review_requirements", content.get("review_requirements", "")),
                         ("chat_style", content.get("chat_style", "")),
                         ("writer_chat", writer_chat.encoded(content.get("writer_chat", writer_chat.empty()))),
@@ -412,7 +458,7 @@ class ProjectStore:
         except (OSError, ValueError, AttributeError):
             return False
 
-    def save(self, identifier, content, automatic=False):
+    def save(self, identifier, content, automatic=False, previous_hash=None):
         name = self.valid_name(self.name(identifier), identifier)
         directory = self.paths()[identifier].parent.resolve()
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") if automatic else ""
@@ -424,8 +470,23 @@ class ProjectStore:
                 registered = db.execute("SELECT project FROM saved_files WHERE path=?", (str(target),)).fetchone()
                 if target.exists() and (not registered or registered[0] != identifier or not self.owned(target, identifier)):
                     raise AppError("保存目录里已有同名文件且不属于本项目，请更换目录或项目名称。")
-                with temporary.open("x", encoding="utf-8") as stream:
-                    json.dump(content, stream, ensure_ascii=False, indent=2)
+                snapshot_hash = None
+                with temporary.open("xb") as stream:
+                    encoder = json.JSONEncoder(ensure_ascii=False, indent=None if automatic else 2,
+                                               separators=(",", ":") if automatic else None)
+                    digest = hashlib.sha256() if automatic else None
+                    for chunk in encoder.iterencode(content):
+                        encoded = chunk.encode("utf-8")
+                        stream.write(encoded)
+                        if digest:
+                            digest.update(encoded)
+                    if digest:
+                        snapshot_hash = digest.hexdigest()
+                        if snapshot_hash == previous_hash:
+                            latest = db.execute("""SELECT path FROM saved_files WHERE project=? AND kind='auto'
+                                                   ORDER BY created DESC, stamp DESC LIMIT 1""", (identifier,)).fetchone()
+                            if latest and self.owned(Path(latest[0]), identifier):
+                                return None, snapshot_hash
                     stream.flush()
                     os.fsync(stream.fileno())
                 if automatic:
@@ -444,4 +505,4 @@ class ProjectStore:
             raise AppError("项目保存或自动保存清理失败，请检查目录权限和剩余空间。") from None
         finally:
             temporary.unlink(missing_ok=True)
-        return target
+        return target, snapshot_hash

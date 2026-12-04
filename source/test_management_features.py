@@ -19,7 +19,7 @@ class ManagementTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.app = novel.Workshop(self.root)
 
     def action(self, command, **fields):

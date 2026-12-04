@@ -13,6 +13,7 @@ import sys
 import zipfile
 import zlib
 from pe_icon import with_icon
+from page import render
 
 
 def build_executable(target, bootloader, files, interpreter_name):
@@ -43,7 +44,8 @@ def app_files():
     directory = Path(__file__).parent
     script = compile((directory / "novel.py").read_bytes(), "novel.py", "exec")
     return [
-        ("interface.html", b"x", (directory / "interface.html").read_bytes()),
+        ("interface.html", b"x", render(directory)),
+        *((name, b"x", (directory / name).read_bytes()) for name in ("credentials.py", "chapters.py", "page.py")),
         ("writer_chat.py", b"x", (directory / "writer_chat.py").read_bytes()),
         ("providers.py", b"x", (directory / "providers.py").read_bytes()),
         ("projects.py", b"x", (directory / "projects.py").read_bytes()),
@@ -69,7 +71,7 @@ def build_windows(embed_zip, wheel, target):
             ("base_library.zip", b"x", stdlib),
             ("CPython-LICENSE.txt", b"x", runtime.read("LICENSE.txt")),
             ("PyInstaller-COPYING.txt", b"x",
-             package.read(next(name for name in package.namelist() if name.endswith("/licenses/COPYING.txt")))),
+             package.read(next(name for name in package.namelist() if name.endswith("/COPYING.txt")))),
         ])
         build_executable(target, bootloader, files + app_files(), "python313.dll")
 

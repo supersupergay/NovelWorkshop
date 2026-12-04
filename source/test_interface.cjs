@@ -15,7 +15,7 @@ class Element {
  setAttribute(name,value){this[name]=value;} focus(){} setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;} scrollIntoView(){} showModal(){this.open=true;} close(){this.open=false;this.style={};this.offsetTop=0;this.clientWidth=600;this.clientHeight=400;this.scrollTop=0;} remove(){} click(){if(!this.disabled)return this.onclick?.();}
 }
 function parse(html){let out=[];for(const m of html.matchAll(/<([a-z][a-z0-9]*)[^>]*\bid="([^"]+)"[^>]*>/g)){const e=new Element(m[1]);e.id=m[2];e.open=/\sopen(?:\s|>)/.test(m[0]);elements.set(e.id,e);out.push(e);if(e.tagName==='select'){const o=new Element('option');e.children.push(o);}}return out;}
-const html=fs.readFileSync(path.join(__dirname,'interface.html'),'utf8');parse(html);
+const html=cp.execFileSync(process.env.PYTHON || 'python3',[path.join(__dirname,'page.py')],{encoding:'utf8'});parse(html);
 const docEvents=new Map();
 const document={addEventListener:(name,fn)=>docEvents.set(name,fn),documentElement:new Element("html"),getElementById:id=>elements.get(id)||null,createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].filter(e=>['textarea','input'].includes(e.tagName)),body:new Element('body')};
 let url='', modelServer=null, modelCalls=0, reviewCalls=0, reviewMode='retry', readerFail=false, allowConfirm=true, confirmations=[], routes=[], paints=0;
@@ -27,20 +27,27 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
 (async()=>{
  url=await new Promise((resolve,reject)=>{proc.stdout.on('data',chunk=>{const match=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]+/);if(match)resolve(match[0]);});proc.on('error',reject);proc.on('exit',code=>reject(Error('server exited '+code)));});
  run(html.split('<script>')[1].split('</script>')[0]);await wait();
- run('status("上次失败",true)');docEvents.get('input')();
+ run('status("上次失败",true)');
+ for (const event of ['input','change','click']) {
+   docEvents.get(event)?.();
+   assert.equal(elements.get('status').dataset.tone,'error',event);
+   assert.equal(elements.get('status').textContent,'上次失败',event);
+ }
+ await run('task("", async () => {})');
  assert.equal(elements.get('status').dataset.tone,'normal');
  run('status("离开前失败",true)');document.hidden=true;docEvents.get('visibilitychange')();
- document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'就绪');
+ document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('work-status').textContent,'离开前失败');
  document.hidden=true;docEvents.get('visibilitychange')();run('status("后台刚完成",true)');
  document.hidden=false;docEvents.get('visibilitychange')();assert.equal(elements.get('status').textContent,'后台刚完成');
- docEvents.get('click')();
+ docEvents.get('click')?.();
  assert.equal(elements.get('config').open,false);
  assert.equal(elements.get('step-0')['aria-current'],'step');
- await click('tab-chat');
+ elements.get('tab-chat').click();
  assert(!elements.get('writer-panel').hidden && elements.get('review-panel').hidden);
- await click('tab-ledger');
+ elements.get('tab-ledger').click();
  assert(!elements.get('ledger-panel').hidden && elements.get('writer-panel').hidden);
- await click('tab-review');
+ elements.get('tab-review').click();
+ assert.equal(elements.get('status').textContent,'后台刚完成');
  assert.equal(elements.get('new-project-dialog').open,false);
  assert.equal(elements.get('comment').disabled,true);
  assert.equal(elements.get('commentary-reply-area').hidden,true);
@@ -78,6 +85,8 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  elements.get('title').value='新章节';await click('save-card');
  elements.get('body').value='尚未定稿';await click('manual');
  elements.get('override').checked=true;await click('approve');
+ const protectedVersion=elements.get('clean-list').children.find(label=>label.children[1].textContent.includes('已定稿'));
+ assert(protectedVersion.children[0].disabled);
  assert.equal(run('state.can_comment'),true);assert(elements.get('comment').disabled);
  modelServer=require('http').createServer((req,res)=>{let data='';req.on('data',part=>data+=part);req.on('end',()=>{
    const request=JSON.parse(data), input=JSON.parse(request.messages[1].content);let answer;
@@ -101,7 +110,7 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
      if(input.discussion){assert.equal(input.discussion.at(-1).role,'user');answer={body:'我说得具体一些：可以让这个动作承担信息。'};}
      else {assert.deepEqual(Object.keys(input),['final_chapters','commentator_persona']);answer={body:'读完后，我觉得动作可以再具体一点。'};}
    }
-   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{content:answer===null?'请提供正文':JSON.stringify(answer)}}]}));
+   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{content:answer===null?'请提供正文':(answer.body ?? JSON.stringify(answer))}}]}));
  });});
  await new Promise(resolve=>modelServer.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+modelServer.address().port+'/v1';
@@ -184,4 +193,4 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  assert.equal(run('conversation().turns.length'),0);
  assert.equal(elements.get('body').value,'新版本');
  console.log('PASS: actual UI event script + live HTTP server: initial collapse, field order, new-project dialog, pacing and requirements, generation/revision/review/finalization, directory relocation, direct project save, optional commentator configuration, manual commentary, final-only payload, gating and stale display; body-before-review ordering, auto toggle and manual review, retry/failure preservation, quote selection, persona, reply success/failure and confirmed/cancelled deletion.');
-})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const id of intervals)clearInterval(id);if(modelServer)modelServer.close();proc.kill();fs.rmSync(root,{recursive:true,force:true});});
+})().catch(e=>{console.error(e);process.exitCode=1;}) .finally(async()=>{for(const id of intervals)clearInterval(id);if(modelServer)modelServer.close();if(proc.exitCode===null && proc.signalCode===null){const stopped=new Promise(done=>proc.once('exit',done));proc.kill();await stopped;}fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});

@@ -5,6 +5,9 @@ import json
 import ipaddress
 import re
 import time
+import socket
+from threading import Lock, Thread
+from queue import Queue
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlencode
@@ -101,6 +104,12 @@ def normalize_endpoint(value):
     return value
 
 
+def protocol_for(profile):
+    if profile["provider"] == "custom_endpoint":
+        return profile.get("protocol", "chat")
+    return PROVIDERS[profile["provider"]].protocol
+
+
 def endpoint(profile):
     return profile["base"] if profile["provider"] == "custom_endpoint" else profile["base"] + SUFFIXES[PROVIDERS[profile["provider"]].protocol]
 
@@ -137,12 +146,138 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def request_json(url, payload, headers, timeout):
+class ModelStream:
+    def __init__(self, identifier, emit=None):
+        self.identifier = identifier
+        self.emit = emit
+        self.text = ""
+        self.cancelled = self.sealed = False
+        self.lock = Lock()
+        self.socket = None
+        self.events = Queue()
+
+    def check(self):
+        if self.cancelled:
+            raise AppError("已停止生成，当前片段可复制。")
+
+    def request(self, operation):
+        # Only the calling thread writes to the browser. A stalled upstream
+        # handshake can time out independently after cancellation.
+        def get_response():
+            try:
+                self.check()
+                self.events.put(("response", operation()))
+            except Exception as exc:
+                self.events.put(("error", exc))
+
+        Thread(target=get_response, daemon=True).start()
+        while True:
+            kind, value = self.events.get()
+            self.check()
+            if kind == "response":
+                return value
+            if kind == "error":
+                raise value
+            if kind == "delta" and self.emit:
+                try:
+                    self.emit({"delta": value})
+                except OSError:
+                    self.cancel()
+                    raise
+
+    def cancel(self):
+        with self.lock:
+            if self.sealed:
+                raise AppError("生成已完成，正在保存。")
+            self.cancelled = True
+            self.events.put(("cancel", None))
+            if self.socket:
+                try:
+                    self.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def seal(self):
+        with self.lock:
+            self.check()
+            self.sealed = True
+
+
+def read_events(response, stream, protocol=None):
+    lines = []
+    size = 0
+    complete = False
+    chat_text = False
+    messages_finished = False
+    for line in iter(lambda: response.readline(1_000_001), b""):
+        if len(line) > 1_000_000:
+            raise AppError("模型流式数据行过长。")
+        stream.check()
+        size += len(line)
+        if size > 8_000_000:
+            raise AppError("模型流式响应过长。")
+        line = line.decode("utf-8").rstrip("\r\n")
+        if line.startswith("data:"):
+            lines.append(line[5:].lstrip(" "))
+        if line or not lines:
+            continue
+        data = "\n".join(lines)
+        lines.clear()
+        if data == "[DONE]":
+            complete |= chat_text and protocol in (None, "chat")
+            break
+        event = json.loads(data)
+        kind = event.get("type")
+        chunk = ""
+        if event.get("error"):
+            raise AppError("模型流式响应返回错误。")
+        if "choices" in event:
+            for choice in event["choices"][:1]:
+                delta = choice.get("delta", {})
+                reason = choice.get("finish_reason")
+                if delta.get("refusal") or reason not in (None, "stop", "end_turn", "eos_token"):
+                    raise AppError("模型拒绝或未完整输出。")
+                chunk = delta.get("content") or ""
+                chat_text |= bool(chunk)
+                complete |= reason is not None
+        elif kind == "content_block_delta" and event["delta"].get("type") == "text_delta":
+            chunk = event["delta"]["text"]
+        elif kind == "message_delta":
+            reason = event["delta"].get("stop_reason")
+            if reason not in (None, "end_turn", "stop_sequence"):
+                raise AppError("模型未完整输出。")
+            messages_finished = reason is not None
+        elif kind == "message_stop":
+            complete = messages_finished
+        elif kind == "response.output_text.delta":
+            chunk = event["delta"]
+        elif kind == "response.completed":
+            complete = event["response"].get("status") == "completed"
+        elif kind in {"response.failed","response.incomplete","response.refusal.delta","error"}:
+            raise AppError("模型拒绝或未完整输出。")
+        if chunk and stream.emit:
+            stream.events.put(("delta", chunk))
+        stream.text += chunk
+        if len(stream.text) > 80000:
+            raise AppError("模型输出超过 80000 字符。")
+    stream.check()
+    if not complete or not stream.text.strip():
+        raise AppError("模型流式响应未完整结束。")
+    return stream.text
+
+
+def request_json(url, payload, headers, timeout, proxy=False, stream=None, protocol=None):
     request = urllib.request.Request(url, data=None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                     headers={"Content-Type": "application/json", **headers}, method="GET" if payload is None else "POST")
-    handlers = [RefuseRedirects(), urllib.request.ProxyHandler({})]
+    use_proxy = proxy and not local_address(urlsplit(url).hostname)
+    handlers = [RefuseRedirects(), urllib.request.ProxyHandler(None if use_proxy else {})]
     try:
         with urllib.request.build_opener(*handlers).open(request, timeout=timeout) as response:
+            if stream:
+                stream.socket = getattr(getattr(response.fp, "raw", None), "_sock", None)
+                stream.check()
+            if stream and response.headers.get_content_type() == "text/event-stream":
+                return {"stream_text": read_events(response, stream, protocol)}
             output = json.loads(response.read(4_000_001))
     except urllib.error.HTTPError as exc:
         errors = {400: "请核对模型 ID、接口协议或模型上下文限制", 401: "密钥验证失败，请检查账号与接口区域",
@@ -156,8 +291,11 @@ def request_json(url, payload, headers, timeout):
                 error.retry_after = min(10.0, max(1.0, float(exc.headers.get("Retry-After", "2"))))
             except (ValueError, TypeError, AttributeError):
                 error.retry_after = 2.0
+        exc.close()
         raise error from None
     except (OSError, HTTPException):
+        if stream:
+            stream.check()
         raise AppError("连接失败或超时，请检查网络、地址及服务是否已启动。") from None
     except ValueError:
         raise AppError("API 返回的内容无法解析，请检查地址和接口协议。") from None
@@ -195,7 +333,7 @@ def list_models(profile):
         if cursor:
             url += "?" + urlencode({"after_id": cursor})
         try:
-            response = request_json(url, None, headers, 30)
+            response = request_json(url, None, headers, 30, **({"proxy": True} if profile.get("proxy") else {}))
         except AppError as exc:
             raise AppError(f"获取模型列表失败。{exc} 可以从服务商控制台复制模型 ID 手动填写。") from None
         entries = response.get("data")
@@ -225,7 +363,7 @@ def list_models(profile):
 def request_spec(profile, instructions, payload, schema, schema_name, tokens):
     validate_destination(profile)
     provider = PROVIDERS[profile["provider"]]
-    protocol = profile.get("protocol", "chat") if profile["provider"] == "custom_endpoint" else provider.protocol
+    protocol = protocol_for(profile)
     url = endpoint(profile)
     key = profile["key"]
     headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -234,27 +372,35 @@ def request_spec(profile, instructions, payload, schema, schema_name, tokens):
     user_input = json.dumps(payload, ensure_ascii=False)
     body = {"model": model_id(profile, profile["model"])}
     if protocol == "responses":
-        body.update(instructions=instructions, input=user_input, store=False, max_output_tokens=tokens,
-                    text={"format": {"type": "json_schema", "name": schema_name,
-                                     "strict": True, "schema": schema}})
+        body.update(instructions=instructions, input=user_input, store=False)
+        if tokens is not None:
+            body["max_output_tokens"] = tokens
+        if schema:
+            body["text"] = {"format": {"type": "json_schema", "name": schema_name, "strict": True, "schema": schema}}
     else:
-        instructions += ("\n仅返回一个 JSON 对象。不要附带 Markdown、分析或解释。"
+        if schema:
+            instructions += ("\n仅返回一个 JSON 对象。不要附带 Markdown、分析或解释。"
                          "\n遵守这个 JSON Schema：\n" + json.dumps(schema, ensure_ascii=False))
         user = {"role": "user", "content": user_input}
-        body["max_tokens"] = tokens
+        if tokens is not None or protocol == "messages":
+            body["max_tokens"] = tokens or 4096
         if protocol == "messages":
             headers = {"anthropic-version": "2023-06-01", **({"x-api-key": key} if key else {})}
             body.update(system=instructions, messages=[user])
         else:
             body["messages"] = [{"role": "system", "content": instructions}, user]
-            if provider.json_mode:
+            if schema and provider.json_mode:
                 body["response_format"] = {"type": "json_object"}
+    if profile.get("temperature") is not None:
+        body["temperature"] = profile["temperature"]
     return protocol, url, body, headers
 
 
 def extract_text(protocol, response):
     try:
         if protocol == "responses":
+            if (response.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+                raise AppError("模型输出达到长度上限，请调整角色的最大输出额度。")
             if response.get("status") not in (None, "completed"):
                 raise AppError("模型未返回完整结果。")
             parts = [part for item in response["output"] if item.get("type") == "message"
@@ -269,6 +415,8 @@ def extract_text(protocol, response):
                 raise AppError("模型响应中断或拒绝了本次请求。")
             return "".join(part["text"] for part in response["content"] if part.get("type") == "text")
         choice = response["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise AppError("模型未完整输出，已达到长度上限，请调整最大输出额度。")
         if choice.get("finish_reason") not in (None, "stop", "end_turn", "eos_token"):
             raise AppError("模型未完整输出正文或审稿结果。")
         message = choice["message"]
@@ -361,21 +509,36 @@ def parse_result(text, schema):
 
 def call_model(profile, role, instructions, payload, schema, test=False):
     provider = PROVIDERS[profile["provider"]]
-    label = f"{ROLE_NAMES[role]} · {provider.label} · {profile['base']}{SUFFIXES[provider.protocol]}"
+    label = f"{ROLE_NAMES[role]} · {provider.label} · {endpoint(profile).partition('?')[0]}"
     try:
         if not profile["model"]:
             raise AppError("请先在模型设置中填写模型 ID。")
         if profile["provider"] != "custom_endpoint" and not profile["key"] and needs_key(profile["base"]):
             raise AppError("请先在模型设置中填写此角色的 API 密钥。")
-        tokens = (1024 if provider.protocol == "responses" else 2048) if test else (16000 if role == "writer" else 8000)
+        tokens = profile.get("max_tokens")
+        if test and tokens is None:
+            tokens = 1024 if protocol_for(profile) == "responses" else 2048
+        if tokens is None and protocol_for(profile) == "messages":
+            tokens = 8192 if role == "writer" else 4096
         for attempt in range(2 if role == "reviewer" and not test else 1):
             extra = "" if not attempt else "\n上次返回为空、截断、格式不正确。重新阅读本次完整正文，严格按 JSON Schema 输出，三项评述简洁，最多列 8 项问题。"
             protocol, url, body, headers = request_spec(profile, instructions + extra, payload, schema,
                                                         "connection_check" if test else role, tokens)
             try:
-                response = request_json(url, body, headers, timeout=60 if test else 240)
-                result = parse_result(extract_text(protocol, response), schema)
-                return result
+                options = {"proxy": True} if profile.get("proxy") else {}
+                stream = profile.get("_stream") if schema is None else None
+                if stream:
+                    body["stream"] = True
+                    options.update(stream=stream, protocol=protocol)
+                def fetch_response():
+                    return request_json(url, body, headers, timeout=60 if test else 240, **options)
+                response = stream.request(fetch_response) if stream else fetch_response()
+                if stream:
+                    stream.check()
+                value = response["stream_text"] if stream and "stream_text" in response else extract_text(protocol, response)
+                if stream and "stream_text" not in response and stream.emit:
+                    stream.emit({"delta": value})
+                return {"body": value} if schema is None else parse_result(value, schema)
             except AppError as exc:
                 retryable = any(term in str(exc) for term in (
                     "JSON", "字段", "文本", "完整", "长度上限",
