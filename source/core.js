@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const BUILD_VERSION = "2026.12.02.1";
+const BUILD_VERSION = "2026.12.05.1";
 let project = "main", state = {}, active = null, busy = false, draft = null;
 let cardBaseline = "", bodyBaseline = "", rulesBaseline = "", notesBaseline = "";
 let styleBaseline = "", reviewBaseline = "", personaBaseline = "";
@@ -57,6 +57,7 @@ function showPage(page) {
   $("commentary-section").hidden = page !== "commentary";
   $("selection-bar").hidden = true;
   $("home-link").setAttribute("aria-current", page === "desk" ? "page" : "false");
+  $("open-commentary").setAttribute("aria-current", page === "commentary" ? "page" : "false");
   $("settings-link").setAttribute("aria-current", page === "settings" ? "page" : "false");
 
 }
@@ -74,26 +75,58 @@ function switchPanel(panel) {
 }
 for (const panel of ["chat","body","review","ledger","library","tools"]) $("tab-" + panel).onclick = () => switchPanel(panel);
 $("to-ledger").onclick = () => switchPanel("ledger");
-$("home-link").onclick = $("settings-back").onclick = $("commentary-back").onclick = () => switchPanel("body");
-function openSettings(section, field) {
+$("home-link").onclick = () => switchPanel("body");
+function openSettings() {
+  $("config").open = false;
+  $("font-settings").open = false;
+  $("night-settings").open = false;
   showPage("settings");
-  $(section).open = true;
-  if (field) {
-    $(field).closest("details").open = true;
-    $(field).focus();
-  } else $(section).scrollIntoView({block:"start"});
+  $("settings-page").scrollTop = 0;
 }
 function displayed(number) { return state.chapters?.find(c => c.number === Number(number))?.position ?? number; }
-$("settings-link").onclick = () => openSettings("config");
-$("project-link").onclick = () => openSettings("project-settings","project-select");
-for (const key of ["rules","style","review_requirements"]) $("open-" + key).onclick = () => openSettings("writing-settings",key);
+$("settings-link").onclick = openSettings;
 $("open-commentary").onclick = () => showPage("commentary");
+function openEditor(id, field) {
+  $(id).showModal();
+  $(field).focus();
+}
+$("project-link").onclick = () => openEditor("project-settings", "project-select");
+$("close-project-settings").onclick = () => $("project-settings").close();
+for (const key of ["rules","style","review_requirements"]) {
+  const id = key + "-dialog";
+  $("open-" + key).onclick = () => openEditor(id, key);
+  $("close-" + id).onclick = () => $(id).close();
+}
+function returnToDesk() {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  for (const menu of document.querySelectorAll(".export-menu[open],.chat-menu[open]")) menu.open = false;
+  switchPanel("body");
+}
+// Keep one same-document entry above the desk, including after reload.
+if (window.history) {
+  const history = window.history;
+  function armBack() {
+    if (history.state?.workbench !== "active") {
+      history.replaceState({workbench:"desk"}, "");
+      history.pushState({workbench:"active"}, "");
+    }
+  }
+  armBack();
+  window.addEventListener("popstate", () => {
+    returnToDesk();
+    armBack();
+  });
+  window.addEventListener("keydown", event => {
+    if ((event.altKey && event.key === "ArrowLeft") || (event.metaKey && event.key === "[")) {
+      event.preventDefault();
+      returnToDesk();
+    }
+  });
+}
 function paintNavigation(chapter) {
   const number = chapter ? displayed(chapter.number) : (displayed(state.chapters.at(-1)?.number) ?? 0) + 1;
   $("chapter-number").textContent = "第 " + number + " 章";
-  $("folio-number").textContent = "CHAPTER " + String(number).padStart(2, "0");
   $("current-chapter").textContent = chapter?.title || "新章节";
-  $("sheet-title").textContent = chapter?.title || "未命名章节";
   $("card-editor").open = false;
   $("card-label").textContent = chapter ? "章节卡" : "填写章节卡";
   $("card-summary").textContent = chapter?.goal || (chapter ? "查看或编辑章节信息" : "填写本章标题、内容与节奏");
@@ -116,14 +149,47 @@ function navigateChapter(number) {
     status("已打开" + $("chapter-number").textContent + " · " + $("current-chapter").textContent);
   });
 }
-function adjacent(delta) {
-  if (!state.chapters) return null;
-  const index = state.chapters.findIndex(c => c.number === active);
-  return state.chapters[index + delta]?.number;
-}
-$("prev-chapter").onclick = () => navigateChapter(adjacent(-1));
-$("next-chapter").onclick = () => navigateChapter(adjacent(1));
 $("chapter-search").oninput = () => {
   const query = $("chapter-search").value.trim().toLowerCase();
   for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query) && !button.title?.toLowerCase().includes(query);
 };
+
+const inspector = $("inspector");
+const inspectorResize = $("inspector-resize");
+const minimumInspectorWidth = 250;
+let inspectorDrag = null;
+function maximumInspectorWidth() {
+  return Math.max(minimumInspectorWidth, $("workspace").clientWidth - $("chapter-library").offsetWidth - 270);
+}
+function resizeInspector(width) {
+  const maximum = maximumInspectorWidth();
+  const nextWidth = Math.round(Math.max(minimumInspectorWidth, Math.min(width, maximum)));
+  $("workspace").style.setProperty("--inspector-width", nextWidth + "px");
+  inspectorResize.setAttribute("aria-valuemax", String(maximum));
+  inspectorResize.setAttribute("aria-valuenow", String(nextWidth));
+  syncMarks();
+}
+inspectorResize.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  inspectorDrag = {id:event.pointerId, x:event.clientX, width:inspector.offsetWidth};
+  inspectorResize.setPointerCapture(event.pointerId);
+};
+inspectorResize.onpointermove = event => {
+  if (event.pointerId !== inspectorDrag?.id) return;
+  resizeInspector(inspectorDrag.width + inspectorDrag.x - event.clientX);
+};
+inspectorResize.onlostpointercapture = () => { inspectorDrag = null; };
+inspectorResize.onkeydown = event => {
+  const widths = {ArrowLeft:inspector.offsetWidth + 20, ArrowRight:inspector.offsetWidth - 20,
+    Home:minimumInspectorWidth, End:maximumInspectorWidth()};
+  if (!Object.hasOwn(widths,event.key)) return;
+  event.preventDefault();
+  resizeInspector(widths[event.key]);
+};
+if (window.ResizeObserver) {
+  new ResizeObserver(() => {
+    if (!inspector.offsetWidth || !inspectorResize.offsetWidth) return;
+    inspectorResize.setAttribute("aria-valuemax", String(maximumInspectorWidth()));
+    inspectorResize.setAttribute("aria-valuenow", String(inspector.offsetWidth));
+  }).observe(inspector);
+}

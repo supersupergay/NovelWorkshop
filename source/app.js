@@ -35,6 +35,7 @@ function hasUnsaved() {
 }
 function canNavigate() { return !hasUnsaved() || confirm("当前有未保存的编辑，继续切换？"); }
 function updateButtons() {
+  $("save-fonts").disabled = $("save-night-palette").disabled = busy;
   if (busy) $("selection-bar").hidden = true;
   for (const id of buttonIds) $(id).disabled = busy;
   $("version").disabled = busy || !draft;
@@ -158,6 +159,8 @@ async function load(number = null, version = null, start = false) {
   if (start) {
     state = await request("state");
     project = state.project_id ?? project;
+    paintFonts(state.fonts);
+    paintNightPalette(state.night_palette);
     if (state.night_mode !== undefined) setNight(state.night_mode);
     number = state.chapters[0]?.number ?? null;
     workspace = state.workspace;
@@ -175,7 +178,10 @@ async function load(number = null, version = null, start = false) {
   }
   paint();
   if (workspace) restoreWorkspace(workspace);
-  if (start) switchPanel("body");
+  if (start) {
+    if ($("project-settings").open) $("project-settings").close();
+    switchPanel("body");
+  }
 }
 function paint() {
   $("build-version").textContent = state.build_version + " · 本软件需用户自行配置API。";
@@ -281,24 +287,6 @@ function paintReview() {
       locate.onmousedown = event => event.preventDefault();
       locate.onclick = () => locateQuote(issue.draft_quote);
       quote.append(locate);
-      const matches = quoteRanges($("body").value, issue.draft_quote, true);
-      if (matches.length) {
-        const occurrence = el("select");
-        occurrence.setAttribute("aria-label", "选择引文出现位置");
-        matches.forEach((_, i) => occurrence.append(option(String(i), "第 " + (i+1) + " 处")));
-        if (matches.length > 1) quote.append(occurrence);
-        const rewrite = el("button", "按此意见改写");
-        rewrite.onclick = () => task(null, async () => {
-          requireCleanDraft();
-          const [start, end] = matches[Number(occurrence.value || 0)];
-          $("body").setSelectionRange(start,end);
-          const selection = selectedReference();
-          if (!selection) throw Error("请重新定位引文。");
-          await prepareWriting("selection", {number:active, version:draft.id, selection,
-            instruction:issue.reason + "\n" + issue.suggestion}, "改写所选引文");
-        });
-        quote.append(rewrite);
-      }
       box.append(quote);
     }
     if (issue.source_quote && !sameQuotedPlace(issue)) {
@@ -433,6 +421,7 @@ function paintVersionTools() {
   $("compare").disabled = !others.length;
   $("diff-result").replaceChildren();
   $("clean-list").replaceChildren();
+  const canon = state.chapters.find(c => c.number === active)?.canon;
   for (const v of versions) {
     const label = el("label"), check = el("input");
     check.type = "checkbox";
@@ -440,7 +429,8 @@ function paintVersionTools() {
     check.dataset.characters = v.characters;
     check.dataset.cleanupReason = v.cleanup_reason || "";
     check.disabled = Boolean(v.cleanup_reason);
-    label.append(check, el("span", "稿件 #" + v.id + " · " + v.characters + " 字符" + (v.cleanup_reason ? " · " + v.cleanup_reason : "")));
+    const name = v.approved && v.id !== canon ? "历史定稿 #" : "稿件 #";
+    label.append(check, el("span", name + v.id + " · " + v.characters + " 字符" + (v.cleanup_reason ? " · " + v.cleanup_reason : "")));
     $("clean-list").append(label);
   }
 }
@@ -473,6 +463,55 @@ function updateExport() {
     indent:Number($("export-indent").checked), compact:Number($("export-compact").checked)});
 }
 for (const id of ["export-format","export-scope","export-indent","export-compact"]) $(id).onchange = updateExport;
+const fontChoices = {
+  song:["宋体", "var(--serif)"],
+  sans:["无衬线（微软雅黑）", '"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif'],
+  kai:["楷体", 'KaiTi,"Kaiti SC","STKaiti",var(--serif)'],
+  fang:["仿宋", 'FangSong,"STFangsong",var(--serif)'],
+  mono:["等宽", 'Consolas,"Noto Sans Mono CJK SC",monospace']
+};
+const fontDefaults = {
+  body:{family:"song",size:17,line_height:2.05},
+  chat:{family:"sans",size:14,line_height:1.6},
+  comment:{family:"song",size:17,line_height:2}
+};
+for (const area of Object.keys(fontDefaults)) {
+  $("font-" + area).replaceChildren(...Object.entries(fontChoices).map(([key,[label]]) => option(key,label)));
+}
+function paintFonts(fonts) {
+  for (const [area, fallback] of Object.entries(fontDefaults)) {
+    const {family,size,line_height} = {...fallback, ...fonts?.[area]};
+    $("font-" + area).value = family;
+    $("size-" + area).value = size;
+    $("line-" + area).value = line_height;
+    document.documentElement.style.setProperty("--" + area + "-family", fontChoices[family][1]);
+    document.documentElement.style.setProperty("--" + area + "-size", size + "px");
+    document.documentElement.style.setProperty("--" + area + "-line", String(line_height));
+  }
+  syncMarks();
+}
+$("save-fonts").onclick = () => task("保存字体……", async () => {
+  const fonts = {};
+  for (const area of Object.keys(fontDefaults)) {
+    fonts[area] = {
+      family:$("font-" + area).value,
+      size:Number($("size-" + area).value),
+      line_height:Number($("line-" + area).value)
+    };
+  }
+  const result = await action("fonts", {fonts});
+  paintFonts(result.fonts);
+  status("字体设置已保存。");
+});
+function paintNightPalette(palette = "forest") {
+  $("night-palette").value = palette;
+  document.documentElement.dataset.nightPalette = palette;
+}
+$("save-night-palette").onclick = () => task("保存夜间颜色……", async () => {
+  const result = await action("night-palette", {palette:$("night-palette").value});
+  paintNightPalette(result.palette);
+  status("夜间颜色已保存。");
+});
 function setNight(night) {
   document.documentElement.dataset.theme = night ? "night" : "day";
   $("theme-label").textContent = $("theme-toggle").title = night ? "常规模式" : "夜晚模式";
@@ -710,18 +749,21 @@ $("save-review-requirements").onclick = () => task("保存审稿要求……", a
   await action("review_requirements", {review_requirements:$("review_requirements").value});
   reviewBaseline = $("review_requirements").value;
   await keepEdits(active, draft?.id ?? null);
+  if ($("review_requirements-dialog").open) $("review_requirements-dialog").close();
   status("审稿要求已保存，旧审稿需要按新要求复核。");
 });
 $("save-style").onclick = () => task("保存写作风格……", async () => {
   await action("style", {style:$("style").value});
   styleBaseline = $("style").value;
   await keepEdits(active, draft?.id ?? null);
+  if ($("style-dialog").open) $("style-dialog").close();
   status("写作风格已保存，将用于本项目之后的生成与改稿。");
 });
 $("save-rules").onclick = () => task("保存规则……", async () => {
   await action("rules", {rules:$("rules").value});
   rulesBaseline = $("rules").value;
   await keepEdits(active, draft?.id ?? null);
+  if ($("rules-dialog").open) $("rules-dialog").close();
   status("故事规则已保存。旧审稿可能需要复核。");
 });
 $("save-card").onclick = () => task("保存章节卡……", async () => {
