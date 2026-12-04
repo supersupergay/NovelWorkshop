@@ -6,130 +6,208 @@
 <link rel="icon" href="icon.ico" type="image/x-icon">
 <title>长篇工坊 2026.11.14.1 · 审稿与定稿评论</title>
 <style>
-:root{color-scheme:light;--paper:#f5f2ea;--white:#fffcf5;--ink:#262d2b;--muted:#545f59;--line:#dcd9cd;--green:#204a3d;--soft:#e8f0e8;--rust:#904c2e}
+:root{
+  color-scheme:light;--desk:#f4f1e9;--side:#edeae0;--surface:#fffdf7;--input:#fffef9;--tint:#f6f4ec;
+  --ink:#262e28;--muted:#616b61;--faint:#72796d;--line:#dcd9cc;--fine:#e8e5da;--green:#214c3d;--soft:#e4ebe0;
+  --warn:#a13e2d;--warn-bg:#f7e5dc;--amber:#b2802d;--shadow:0 3px 12px #33351c09;
+  --serif:"Songti SC","STSong","SimSun","Noto Serif CJK SC","Noto Serif SC",serif;
+}
+:root[data-theme="night"]{
+  color-scheme:dark;--desk:#1b231f;--side:#222b25;--surface:#27312a;--input:#242e27;--tint:#2c362e;--ink:#e8e8db;
+  --muted:#bac3b5;--faint:#a5af9f;--line:#475347;--fine:#39453b;--green:#a7d1b7;--soft:#35483b;
+  --warn:#f1a187;--warn-bg:#57382d;--amber:#deaf5d;--shadow:none;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
-header{background:#223f35;color:#fdf8e9;padding:20px clamp(16px,4vw,60px);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:15px}.mark{border:1px solid #8da798;padding:6px 10px;font:24px/1.25 Georgia,serif}
-h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:.09em}h2{font-size:21px}h3{font-size:16px}
-header p{font-size:13px;color:#d6e3d7}.toolbar,.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-button,.button{font:inherit;font-size:14px;cursor:pointer;color:var(--green);border:1px solid #bfcbbf;border-radius:6px;padding:6px 12px;background:#f9faf4;text-decoration:none;white-space:nowrap}
-button.ref-button{font-size:12px;line-height:1.5;padding:2px 7px;min-height:24px}
-button:hover,.button:hover{background:var(--soft)}button:disabled{cursor:default;opacity:.52}
-button.primary{background:var(--green);color:white;border-color:var(--green)}button.primary:hover{background:#2d6050}
-header button,header .button{background:#304f43;color:#fff;border-color:#6e887c}header button:hover,header .button:hover{background:#3f6254}
-main{max-width:1520px;margin:auto;padding:18px clamp(12px,3vw,42px) 42px}
-#status,#work-status{font-size:13px;line-height:1.5}
-#chat-status,#autosave-state{font-size:12px;line-height:1.5}
-#status{padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#eeebe0;margin-bottom:12px;min-height:40px}
-#status[data-tone="error"]{background:#f8e7dc;color:#772e1b}
-.box{background:var(--white);border:1px solid var(--line);border-radius:9px;padding:15px;margin-bottom:12px;min-width:0}
-details summary{cursor:pointer;font-weight:650;color:var(--green)}
-details>div{margin-top:9px}.hint{color:var(--muted);font-size:13px;margin:5px 0 8px}
-.grid{display:grid;grid-template-columns:minmax(185px,215px) minmax(0,1fr);gap:13px;align-items:start}
-.desk{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px;align-items:start}
-.provider-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.profile{border:1px solid var(--line);border-radius:7px;padding:10px;min-width:0}.profile h3{margin-bottom:5px}.profile label{margin-bottom:6px}.profile .endpoint{overflow-wrap:anywhere}.card-grid{display:grid;grid-template-columns:85px 1fr;gap:8px}
-label{display:block;font-size:13px;color:var(--muted);font-weight:600}
-input,textarea,select{width:100%;font:inherit;color:var(--ink);background:#fffefa;border:1px solid #cccfc3;border-radius:5px;padding:6px 8px}
-input:focus,textarea:focus,select:focus,button:focus-visible,a:focus-visible{outline:2px solid #4e836f;outline-offset:2px}
-textarea{resize:vertical;min-height:60px}#body{min-height:405px;line-height:1.85}#goal{min-height:90px}
-#notes{min-height:115px}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;margin-bottom:7px}
-#chapters{display:grid;gap:6px;margin:10px 0;max-height:65vh;overflow:auto}
-.chapter{width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}.chapter.selected{border-color:#457462;background:var(--soft)}
-.badge{display:inline-block;font-size:12px;font-weight:650;color:var(--green);background:var(--soft);padding:1px 7px;border-radius:4px}
-.warn{background:#f3e4d7;color:#803c25}.issue{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
-.issue p{margin:4px 0}.issue label{display:flex;gap:5px;align-items:center;cursor:pointer}
-input[type=checkbox]{width:auto;flex-shrink:0}.quote{padding:6px 8px;border-left:2px solid #9baa9c;background:#f5f4ed;white-space:pre-wrap}
-#version{width:auto;max-width:100%}.divider{border-top:1px solid var(--line);margin:12px 0}
-@media(max-width:900px){.desk{grid-template-columns:1fr}}
-@media(max-width:630px){.grid,.provider-grid{grid-template-columns:1fr}#chapters{max-height:170px}.card-grid{grid-template-columns:85px minmax(0,1fr)}}
-#work-status{padding:8px 10px;margin:12px 0 8px;background:var(--soft);border-radius:5px;white-space:pre-wrap}#commentary-body{white-space:pre-wrap;line-height:1.9}dialog{border:1px solid var(--line);border-radius:10px;padding:24px;max-width:440px;width:90%;background:var(--white)}dialog::backdrop{background:#152b2466}
-[hidden]{display:none!important}.discussion-turn{margin:12px 0;padding:12px;border-left:3px solid #9baa9c;background:#f5f4ed;white-space:pre-wrap;overflow-wrap:anywhere}.discussion-turn.user{border-color:#457462;background:#e8f0e8}.locate{padding:1px 7px;margin-left:6px;font-size:12px}#body::selection{background:#ffe0a4;color:#222}#commentary-body{overflow-wrap:anywhere}
-
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.app-icon{display:block;border-radius:5px}
-:root[data-theme="night"]{color-scheme:dark;--paper:#171d1b;--white:#202824;--ink:#e3e7df;--muted:#b3beb5;--line:#3e4b43;--green:#a5ccb6;--soft:#2b4035;--rust:#e8ac87}
-[data-theme="night"] header{background:#182d24}
-[data-theme="night"] input,[data-theme="night"] textarea,[data-theme="night"] select{background:#18221d;border-color:#536057;color:var(--ink)}
-[data-theme="night"] button,[data-theme="night"] .button{background:#28392f;color:#d4e7da;border-color:#596f60}
-[data-theme="night"] button:hover,[data-theme="night"] .button:hover{background:#354c3e}
-[data-theme="night"] button.primary{background:#a5ccb6;color:#14271c;border-color:#a5ccb6}
-[data-theme="night"] #status{background:#25332b}
-[data-theme="night"] #status[data-tone="error"],[data-theme="night"] .warn{background:#452f25;color:#ffd0b0}
-[data-theme="night"] .quote,[data-theme="night"] .discussion-turn{background:#27332c}
-[data-theme="night"] .discussion-turn.user{background:#2a3d31}
-[data-theme="night"] dialog{color:var(--ink)}
-main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
-.grid{grid-template-columns:minmax(250px,27fr) minmax(0,73fr);gap:14px}
-.desk{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
-#project-settings:not([open]),#config:not([open]){padding-block:7px;margin-bottom:6px}
-.writing-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
-.writing-fields details{min-width:0;border-top:1px solid var(--line);padding-top:8px}
-.writing-fields textarea{display:block;margin-bottom:8px}
-#writer-panel{position:sticky;top:10px;height:clamp(460px,75vh,900px);min-height:360px;display:flex;flex-direction:column;resize:vertical;overflow:auto}
-#review-panel{max-height:80vh;overflow-y:auto;scrollbar-gutter:stable}
-#writer-panel > :not(#chat-log){flex-shrink:0}
-.chat-composer{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
-#status,#work-status,#chat-status,#chat-refs button{overflow-wrap:anywhere}
-#chat-status{min-width:0;max-height:3.3em;overflow:auto}
-#chat-refs button{max-width:100%}
-#chat-refs:empty,#chat-status:empty{display:none}
-#chat-send{margin-inline-start:auto}
-#ref-dialog[open]{display:grid;gap:14px;max-height:90vh;overflow:auto}
-#ref-dialog label{display:grid;gap:5px;min-width:0}
-#ref-dialog select{min-width:0}
-@media(max-width:700px){.writing-fields{grid-template-columns:minmax(0,1fr)}}
-#chat-log{flex:1;overflow:auto;min-height:60px;overscroll-behavior:contain;border-block:1px solid var(--line);margin:8px 0}
-.chat-turn{padding:10px;margin:10px 0;background:var(--paper);border-radius:6px;overflow-wrap:anywhere}
-.chat-turn.user{background:var(--soft);margin-left:16px}.chat-turn p,.reference-text{white-space:pre-wrap;overflow-wrap:anywhere}
-.chat-turn details{font-size:13px;margin-top:5px}
-.chat-turn .ref-button{display:block;margin-top:5px}
-#chat-refs{max-height:100px;overflow:auto;padding:4px}#chat-refs button{white-space:normal;text-align:left}
-#chat-model{max-width:55%;overflow-wrap:anywhere}#chat-input{min-height:64px;max-height:22vh}
-.chapter-picker,.chat-menu{position:relative}.popover{position:absolute;z-index:2;min-width:230px;max-width:90vw;background:var(--white);padding:12px;border:1px solid var(--line);border-radius:6px;box-shadow:0 4px 16px #16291d22}
-.chat-menu .popover{right:0;display:grid;gap:6px}.chapter-picker summary{overflow-wrap:anywhere}#chapters{max-height:38vh}
-#card-editor{border-top:1px solid var(--line);padding-top:8px}#panel-switch{display:none}
-#input-preview{max-width:760px;max-height:88vh;overflow:auto}#preview-content{max-height:52vh;overflow:auto}
-#body{height:clamp(280px,52vh,700px);min-height:220px}
-@media(min-width:961px){.desk{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}}
-@media(max-width:960px){#panel-switch{display:flex;margin:8px 0}.grid,.desk{display:block}
-#workspace[data-panel="chat"] #chapter-work,#workspace[data-panel="body"] #writer-panel,#workspace[data-panel="review"] #writer-panel,
-#workspace[data-panel="body"] #review-panel,#workspace[data-panel="review"] #body-panel{display:none}
-#writer-panel{position:static;height:70vh}}
+body{margin:0;background:var(--desk);color:var(--ink);font:14px/1.6 "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif}
+h1,h2,h3,p,ol{margin:0}h1,h2,h3{line-height:1.35}h1{font:700 30px/1.35 var(--serif)}h2{font-size:16px}h3{font-size:15px}
+button,.button,summary,input,textarea,select{font:inherit}
+button,.button,.export-menu>summary{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;color:var(--green);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:6px 11px;line-height:1.45;text-decoration:none;font-size:13px}
+button:hover,.button:hover,summary:hover{background:var(--soft)}button:disabled{opacity:.48;cursor:default}
+button.primary{background:var(--green);color:var(--surface);border-color:var(--green);font-weight:600}
+button.primary:hover:not(:disabled){filter:brightness(1.12)}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+:where(input,textarea,select){width:100%;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:7px;color:var(--ink);background:var(--input)}
+textarea{resize:vertical;line-height:1.65}input[type=checkbox]{width:15px;height:15px;accent-color:var(--green);vertical-align:-2px;margin:0 4px 0 0}
+label{display:block;font-size:13px;color:var(--muted)}::placeholder{color:var(--faint)}
+summary{cursor:pointer}details>summary{color:var(--green);font-weight:600}summary::-webkit-details-marker{display:none}
+[hidden]{display:none!important}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.symbols{width:0;height:0;position:absolute;overflow:hidden}.icon{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
+.topbar{height:62px;display:flex;gap:20px;align-items:center;padding:0 22px;background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;padding-right:20px;border-right:1px solid var(--line);white-space:nowrap}
+.brand strong{font:700 21px/1 var(--serif);letter-spacing:.08em;color:var(--green)}.seal{display:grid;place-items:center;color:#f1e8c9;background:#214c3d;border-radius:8px;width:34px;height:34px}.seal .icon{width:23px;height:23px}
+#project-link{min-width:0;max-width:28vw;background:var(--tint);color:var(--ink)}#project-tag{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.topnav,.toolbar,.actions,.row{display:flex;align-items:center;gap:9px}.actions,.row{flex-wrap:wrap}.row{justify-content:space-between}
+.topnav{align-self:stretch;gap:8px}.topnav button,.tabs button{border:0;background:transparent;color:var(--muted);border-radius:0;border-bottom:2px solid transparent}
+.topnav button[aria-current="page"],.tabs button[aria-pressed="true"]{color:var(--green);border-color:var(--green);font-weight:700}
+.topnav button{height:100%}.toolbar{margin-left:auto}.icon-button{height:33px;width:34px}.export-menu,.chat-menu{position:relative}
+.popover{position:absolute;right:0;top:calc(100% + 7px);z-index:6;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);padding:10px;border-radius:8px;display:grid;gap:8px;min-width:150px}
+.workspace{display:grid;grid-template-columns:clamp(195px,16.5vw,265px) minmax(0,1fr) clamp(300px,25vw,410px);height:calc(100vh - 92px);height:calc(100dvh - 92px);min-height:360px}
+.library,.writing-desk,.inspector{min-width:0;min-height:0}.library{padding:24px 14px 16px;display:flex;flex-direction:column;overflow:auto;background:var(--side);border-right:1px solid var(--line)}
+.library-heading{display:flex;align-items:center;gap:8px;margin:0 4px 16px}.library-heading h2{font-size:16px}.count,.badge{background:var(--soft);color:var(--green);border-radius:20px;padding:2px 9px;font-size:11px;line-height:1.55}.count{padding:1px 7px;font-variant-numeric:tabular-nums}
+.library-heading button{margin-left:auto;padding:4px}.library-heading .icon{width:15px;height:15px}
+.search{display:flex;align-items:center;gap:6px;padding:0 9px;background:var(--surface);border:1px solid var(--line);border-radius:6px}.search input{border:0;background:transparent;font-size:12px;padding:7px 0}
+#chapters{flex:1;overflow:auto;min-height:60px;padding:12px 1px}.chapter{display:flex;justify-content:flex-start;gap:7px;width:100%;padding:9px 8px;margin:2px 0;border:1px solid transparent;background:none;color:var(--ink);text-align:left}
+.chapter.selected{border-color:var(--line);background:var(--surface);box-shadow:var(--shadow);font-weight:600}.chapter:hover{background:var(--tint)}
+.chapter-no{font:12px/1.4 Georgia,serif;color:var(--faint)}.chapter-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.4px solid var(--faint);flex:none}.dot.final{background:var(--green);border-color:var(--green)}.dot.review{background:var(--amber);border-color:var(--amber)}
+.legend{display:flex;gap:10px;flex-wrap:wrap;padding:10px 3px;font-size:11px;color:var(--muted)}.legend span{display:flex;align-items:center;gap:4px}
+.library-links{border-top:1px solid var(--line);padding:17px 0 0}.library-links h2{font-size:12px;letter-spacing:.12em;color:var(--muted);margin:0 8px 8px}
+.library-links button{width:100%;justify-content:flex-start;background:none;border:0;color:var(--ink);padding:8px;gap:10px}.library-links button:hover{background:var(--surface)}.library-links .icon{color:var(--muted);width:15px}.library-links span{margin-left:auto;color:var(--faint)}
+.writing-desk{display:flex;flex-direction:column;padding:23px clamp(16px,2.2vw,40px) 16px;gap:13px;overflow:auto}
+.desk-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}.desk-heading>div{min-width:0}.desk-heading h1{overflow-wrap:anywhere}
+.kicker,.sheet-head{color:var(--muted);font-size:11px;letter-spacing:.13em}.kicker{display:flex;align-items:center;gap:7px;margin-bottom:2px}.kicker i{height:1px;width:18px;background:var(--green)}
+.steps{list-style:none;display:flex;align-items:center;padding:0;white-space:nowrap;flex-wrap:wrap;font-size:11px;color:var(--faint)}.steps li{display:flex;align-items:center;gap:4px}
+.steps li:not(:first-child)::before{content:"";width:clamp(6px,.8vw,15px);height:1px;background:var(--line);margin:0 2px}.steps b{width:17px;height:17px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;font:11px Georgia,serif}
+.steps .done b{background:var(--green);color:var(--surface);border-color:var(--green)}.steps .current{color:var(--green);font-weight:700}.steps .current b{border-color:var(--green);background:var(--soft)}
+.card-editor,.paper,.box,.letter,.discussion{background:var(--surface);border:1px solid var(--line);border-radius:9px}
+.card-editor>summary{display:flex;gap:9px;align-items:center;padding:11px 14px;font-size:13px;color:var(--ink)}.card-editor>summary .icon{color:var(--green)}
+#card-summary{color:var(--muted);font-size:12px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-weight:400;flex:1;min-width:0}
+.card-editor[open]>summary{border-bottom:1px solid var(--fine)}.card-form{padding:14px;display:grid;gap:9px}.card-grid{display:grid;grid-template-columns:85px minmax(0,1fr);gap:10px}.card-form textarea{height:60px}
+.paper{display:flex;flex-direction:column;flex:1;min-height:290px;box-shadow:var(--shadow);overflow:hidden}
+.paper-tools,.paper-foot,.desk-actions,.compose-options{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.paper-tools{padding:9px 15px;border-bottom:1px solid var(--fine);font-size:12px}.paper-tools strong{display:flex;align-items:center;gap:6px;color:var(--green)}
+#version{width:auto;max-width:48%;font-size:12px;padding:3px 6px;background:var(--tint)}#word-count{margin-left:auto;color:var(--muted)}.paper-tools button,.quiet,.back{background:transparent;border:0;color:var(--green);padding:4px;font-size:12px}
+.page-content{display:flex;flex:1;min-height:0;flex-direction:column;padding:clamp(18px,3vh,36px) clamp(18px,3vw,57px) 8px}
+.sheet-head{display:flex;gap:12px;align-items:center;color:var(--faint);font:10px/1.5 Georgia,serif;letter-spacing:.17em}.sheet-head div{height:1px;flex:1;background:var(--line)}.sheet-head .icon{width:15px;height:15px}
+.sheet-title{font:700 24px/1.5 var(--serif);margin:14px 0 16px;overflow-wrap:anywhere}
+.manuscript{flex:1;min-height:115px;position:relative}
+#body,#body-marks{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0 4px 0 0;border:0;border-radius:0;resize:none;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;font:17px/2.05 var(--serif);letter-spacing:.025em;tab-size:8;box-sizing:border-box}
+#body{background:transparent;color:var(--ink);outline-offset:3px;overflow:auto}#body::placeholder{color:var(--faint)}#body::selection{background:#b6cdb174}
+#body-marks{overflow:hidden;pointer-events:none;color:transparent}#body-marks mark{background:var(--warn-bg);color:transparent;text-decoration:underline;text-decoration-color:var(--warn);text-decoration-thickness:2px;text-underline-offset:4px}
+.paper-foot{justify-content:space-between;padding:7px 14px;border-top:1px solid var(--fine);font-size:11px;color:var(--muted)}.page-arrows{display:flex;gap:3px}.page-arrows button{padding:0 8px;font-size:17px;border:0;background:transparent}
+.compose-options{gap:16px}.compose-options label,.revision-form>label{font-size:12px}.desk-actions{justify-content:flex-end}.desk-actions .quiet{margin-right:auto}.desk-actions button:not(.quiet){padding:8px 13px}
+.inspector{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column}.tabs{display:flex;gap:6px;padding:0 14px;border-bottom:1px solid var(--line)}
+.tabs button{height:49px;padding:0 10px;gap:6px}.tool-panel{padding:18px;overflow:auto;flex:1;min-height:0}.tool-panel h2{font-size:17px}.tool-panel>.row{margin-bottom:12px}.badge.warn{color:var(--warn);background:var(--warn-bg)}
+.hint{color:var(--muted);font-size:12px;line-height:1.7;margin:6px 0}.empty-review{text-align:center;background:var(--tint);border:1px dashed var(--line);padding:24px 12px;border-radius:7px;margin:12px 0 10px}
+.empty-review strong{display:block;font:600 17px var(--serif);margin-bottom:7px}.empty-review p{font-size:12px;color:var(--muted)}
+.issue{padding:12px;border:1px solid var(--line);border-radius:8px;margin:10px 0;overflow-wrap:anywhere}.issue p{margin:6px 0;font-size:13px}.issue label{font-weight:bold;color:var(--warn)}.issue:focus{outline:2px solid var(--warn);outline-offset:1px}
+.quote,.reference-text,.discussion-turn p,#commentary-body,.chat-turn p{white-space:pre-wrap;overflow-wrap:anywhere}.quote{background:var(--tint);border-left:2px solid var(--warn);padding:6px 9px;font-family:var(--serif)}.locate,.ref-button{font-size:11px;padding:2px 6px}.locate{margin-left:5px}
+.revision-form{border-top:1px solid var(--line);display:grid;gap:9px;padding-top:16px;margin-top:17px}.revision-form>label:first-child,#ledger-panel>label:first-of-type{color:var(--ink);font-weight:700;font-size:14px}.revision-form textarea{min-height:88px}.revision-form .actions{gap:5px}.revision-form .actions button{font-size:12px}.ledger-link{margin-top:20px;border:0;border-top:1px solid var(--line);border-radius:0;width:100%;padding:13px 0;justify-content:space-between}
+#ledger-panel h2{margin-bottom:22px}#notes{min-height:185px;margin:5px 0 12px}#approve{margin-top:14px}
+#writer-panel{display:flex;flex-direction:column}#writer-panel .row{margin-bottom:0}#chat-model{max-width:50%;overflow-wrap:anywhere}.chat-menu{margin-left:auto}.chat-menu summary{list-style:none;padding:0 5px}
+#chat-log{flex:1;min-height:65px;overflow:auto;border-block:1px solid var(--line);margin:8px 0;padding:8px 0}.turn-chapter{margin:10px 0;color:var(--muted);font-size:12px;text-align:center}.chat-turn,.discussion-turn{margin-bottom:10px;background:var(--tint);padding:10px 12px;border-radius:8px}.chat-turn.user,.discussion-turn.user{background:var(--soft);margin-left:14px}.chat-turn strong,.discussion-turn strong{font-size:12px;color:var(--green)}.chat-turn p{margin:4px 0}.chat-turn details{font-size:12px}.chat-composer{display:grid;gap:8px}.chat-composer .actions{gap:5px}.chat-composer .actions button{font-size:12px}#chat-send{margin-left:auto}#chat-refs{max-height:100px;overflow:auto}#chat-refs:empty,#chat-status:empty{display:none}
+.statusbar{height:30px;border-top:1px solid var(--line);background:var(--surface);display:flex;align-items:center;gap:8px;padding:0 20px;font-size:12px;color:var(--muted)}#status{overflow:auto;max-height:100%;overflow-wrap:anywhere}#status[data-tone=error]{color:var(--warn)}
+.selection-bar{position:fixed;z-index:8;background:#21392f;border-radius:7px;padding:4px;display:flex;flex-wrap:wrap;max-width:calc(100vw - 16px);box-shadow:0 4px 16px #18291b33}.selection-bar button{background:transparent;border:0;color:white;font-size:12px}.selection-bar button:hover{background:#48604e}#selection-hint{align-self:center;color:#fff;font-size:12px;padding:0 6px}
+.subpage{padding:26px clamp(18px,5vw,80px) 40px;height:calc(100dvh - 92px);overflow:auto}.subhead,.box,.letters,.subpage>#build-version{max-width:1320px;margin:0 auto 16px}.subhead .back{margin-bottom:7px}.box{padding:16px 20px}.box summary{font-size:16px}.box[open]>summary{margin-bottom:12px}.box p{overflow-wrap:anywhere}
+.provider-grid,.writing-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.profile,.writing-fields details{padding:16px;background:var(--tint);border:1px solid var(--line);border-radius:8px;min-width:0}
+.profile label{margin:9px 0}.profile h3{font:700 19px var(--serif)}.profile .actions{gap:6px}.profile .actions button{font-size:12px}.connection{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:12px}.writing-fields textarea,#commentator-persona{min-height:130px;margin:7px 0}
+.letters{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(250px,1fr);gap:22px;align-items:start}.letter{padding:clamp(22px,4vw,60px);box-shadow:var(--shadow)}.letter-head,.discussion h2{display:flex;align-items:center;gap:9px}.letter-head{padding-bottom:12px;border-bottom:1px solid var(--line);color:var(--muted)}.letter h2{font:700 30px/1.5 var(--serif);margin:22px 0}#commentary-body{font:17px/2 var(--serif);min-height:170px}.letter-sign{text-align:right;font:15px var(--serif);margin:12px 0 22px}.discussion{padding:22px}.discussion h2{margin-bottom:16px}.discussion textarea{min-height:90px;margin:8px 0}
+dialog{border:1px solid var(--line);border-radius:10px;padding:22px;max-width:480px;width:calc(100vw - 36px);max-height:90vh;background:var(--surface);color:var(--ink)}dialog::backdrop{background:#14291e66}dialog h2,dialog label{margin-bottom:10px}#input-preview{max-width:760px}#preview-content{max-height:53vh;overflow:auto;margin:10px 0}.mobile-nav{display:none}
+@media(max-width:1050px) and (min-width:761px){.workspace{grid-template-columns:165px minmax(0,1fr) 275px}.library,.tool-panel{padding-inline:12px}.writing-desk{padding-inline:15px}.sheet-title{font-size:22px}.tabs{padding:0 8px}.tabs button{padding:0 8px}}
+@media(max-width:760px){
+  .topbar{height:52px;padding:0 10px;gap:8px}.brand{padding-right:6px;gap:6px}.brand strong{font-size:16px}.seal{width:27px;height:27px}.topnav{gap:0}.topnav button{font-size:12px;padding:0 7px}.topnav .icon,#project-link>.icon:first-child{display:none}.toolbar{gap:4px}.toolbar summary,.icon-button{padding:5px}.toolbar summary .icon{display:none}#project-link{max-width:25vw;font-size:12px;padding:5px}
+  .workspace{display:flex;flex-direction:column;height:calc(100dvh - 82px)}.writing-desk,.library,.inspector{flex:1}.workspace[data-panel=body] :is(.library,.inspector),.workspace[data-panel=library] :is(.writing-desk,.inspector),.workspace[data-panel=tools] :is(.writing-desk,.library){display:none}
+  .mobile-nav{display:flex;border-top:1px solid var(--line);background:var(--surface);justify-content:space-around}.mobile-nav button{flex:1;border:0;background:transparent;border-radius:0;padding:9px}.mobile-nav button[aria-pressed=true]{background:var(--soft);font-weight:700}
+  .writing-desk{padding:15px 12px 10px;gap:10px}.desk-heading h1{font-size:24px}.page-content{padding:14px 18px 5px}.paper{min-height:230px}.sheet-title{font-size:21px;margin:7px 0}.paper-tools{padding:6px 10px;gap:5px}.desk-actions button:not(.quiet){padding:6px 9px}.desk-heading{gap:6px}.library-links{padding-top:9px}
+  .provider-grid,.writing-fields,.letters{grid-template-columns:minmax(0,1fr)}.subpage{height:calc(100dvh - 82px);padding:18px 12px}.box{padding:14px}.statusbar{padding:0 10px}
+}
+@media(max-width:420px){.topbar{gap:5px}.brand{border:0;padding:0}.brand strong{font-size:15px}.topnav button{padding:0 5px}#project-link{max-width:19vw}.topnav button .icon{display:none}.desk-heading{align-items:flex-start}.steps{font-size:10px}}
 </style>
 </head>
 <body>
-<header>
-  <div class="brand"><img class="app-icon" src="icon.ico" width="48" height="48" alt="文"><div><h1>长篇工坊</h1><p id="build-version">2026.11.14.1 · API 直连版</p></div></div>
-  <nav class="toolbar"><button id="theme-toggle" type="button" aria-pressed="false">夜晚模式</button><label for="export-format" class="sr-only">导出格式</label><select id="export-format" style="width:auto"><option value="docx">Word (.docx)</option><option value="txt">纯文本 (.txt)</option><option value="md">Markdown (.md)</option><option value="rtf">富文本 (.rtf)</option><option value="html">网页 (.html)</option></select><a id="export" class="button">导出定稿</a></nav>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="symbols">
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M3 4.5c3-1.5 6-1 9 1 3-2 6-2.5 9-1v14c-3-1.5-6-1-9 1-3-2-6-2.5-9-1z M12 5.5v14"/></symbol>
+  <symbol id="i-feather" viewBox="0 0 24 24"><path d="M4 20c3-6 8-12 15-16 1 5-1 10-5 12l-4 .5 M4 20l8-7"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11 M8 3v6m6 0v6M6 15v6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0"/></symbol>
+  <symbol id="i-rules" viewBox="0 0 24 24"><path d="M5 3h12l2 2v16H5z M8 8h8m-8 4h8m-8 4h5"/></symbol>
+  <symbol id="i-review" viewBox="0 0 24 24"><path d="M6 4h12v16H4V4h2m2 8 2 2 5-6"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M3 6l9 7 9-7"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10m-10 4h6"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4z M3 12l9 4 9-4M3 17l9 4 9-4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14a8 8 0 0 1-10-11A9 9 0 1 0 20 14z"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 16 12-12 4 4L8 20l-5 1z M14 6l4 4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+</svg>
+<header class="topbar">
+  <div class="brand"><span class="seal"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg></span><strong>长篇工坊</strong></div>
+  <button id="project-link" title="切换或管理项目"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span id="project-tag">项目</span><svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button>
+  <nav class="topnav" aria-label="主导航"><button id="home-link" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>写作台</button><button id="settings-link"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>设置</button></nav>
+  <div class="toolbar"><details class="export-menu"><summary><svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>导出</summary><div class="popover"><label for="export-format" class="sr-only">导出格式</label><select id="export-format" style="width:auto"><option value="docx">Word (.docx)</option><option value="txt">纯文本 (.txt)</option><option value="md">Markdown (.md)</option><option value="rtf">富文本 (.rtf)</option><option value="html">网页 (.html)</option></select><a id="export" class="button">导出定稿</a></div></details>
+  <button id="theme-toggle" class="icon-button" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg><span id="theme-label" class="sr-only">夜晚模式</span></button></div>
 </header>
 <main>
-  <div id="status" role="status" aria-live="polite">正在加载……</div>
-  <details class="box" id="project-settings">
-    <summary>项目 · <span id="project-tag"></span></summary>
-    <div>
-      <label>当前项目<select id="project-select"></select></label>
-      <div class="actions" style="margin-top:10px">
-        <button id="project-save" class="primary">保存项目到本地</button>
-        <button id="project-open">从本地读取项目</button>
-        <button id="project-rename">重命名项目</button>
-        <button id="project-delete">删除当前项目</button>
-        <input id="project-file" type="file" accept=".novelproj,.json" hidden>
+<div id="workspace" class="workspace" data-panel="body">
+  <aside class="library" aria-label="章节与设定集">
+    <div class="library-heading"><h2>章节目录</h2><span class="count" id="chapter-count">0</span><button id="new-card" title="新建章节" aria-label="新建章节"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></button></div>
+    <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="chapter-search" type="search" aria-label="搜索章号或标题" placeholder="搜索章号或标题"></label>
+    <div id="chapters" aria-label="章节列表"></div>
+    <div class="legend"><span><i class="dot final"></i>定稿</span><span><i class="dot review"></i>审稿中</span><span><i class="dot"></i>草稿</span></div>
+    <div class="library-links"><h2>设定集</h2><button id="open-rules"><svg class="icon" aria-hidden="true"><use href="#i-rules"></use></svg>故事规则<span aria-hidden="true">›</span></button><button id="open-style"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg>写作风格<span aria-hidden="true">›</span></button><button id="open-review_requirements"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审稿要求<span aria-hidden="true">›</span></button><button id="open-commentary"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>定稿评论<span aria-hidden="true">›</span></button></div>
+  </aside>
+  <div class="writing-desk">
+    <div class="desk-heading"><div><div class="kicker"><i></i><span id="chapter-number">第 1 章</span></div><h1 id="current-chapter">新章节</h1></div>
+    <ol class="steps" aria-label="本章进度"><li id="step-0"><b>1</b>章节卡</li><li id="step-1"><b>2</b>生成</li><li id="step-2"><b>3</b>审稿·改稿</li><li id="step-3"><b>4</b>定稿</li></ol></div>
+    <details id="card-editor" class="card-editor"><summary><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><strong id="card-label">章节卡</strong><span id="card-summary"></span><svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></summary>
+    <div class="card-form">
+        <div class="card-grid">
+          <label>章号<input id="number" type="number" min="1" max="999999999" step="1"></label>
+          <label>标题<input id="title" maxlength="200"></label>
+        </div>
+        <label>本章内容与篇幅<textarea id="goal" maxlength="12000" placeholder="这一章要发生什么，哪些信息可以揭晓？"></textarea></label>
+        <label>行文节奏<textarea id="pacing" maxlength="6000" placeholder="例如：开场略写交代变化，中段放慢呈现行动，结尾收住；哪些场景详写，哪些信息延后，不再重复上一章的争论。"></textarea></label>
+        <div class="card-grid" style="grid-template-columns:1fr 1fr">
+          <label>人物、地点、伏笔标签<input id="tags" maxlength="1000" placeholder="用逗号分隔"></label>
+          <label>必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9"></label>
+        </div>
+
+    <div class="actions"><button id="save-card" class="primary">保存章节卡</button><button id="chat-card">和写手聊这章</button></div></div></details>
+    <section class="paper" aria-label="可编辑正文">
+      <div class="paper-tools"><strong><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>正文</strong><select id="version" aria-label="稿件版本"></select><span id="word-count">0 字</span><button id="chat-version" title="引用当前版本到写手聊天">引用全文</button></div>
+      <div class="page-content">
+        <div class="sheet-head"><span id="folio-number">CHAPTER 01</span><div></div><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg></div>
+        <h2 class="sheet-title" id="sheet-title">未命名章节</h2>
+        <div class="manuscript"><div id="body-marks" aria-hidden="true"></div><textarea id="body" maxlength="80000" aria-label="可编辑正文" placeholder="从这里开始写作……" spellcheck="false"></textarea></div>
       </div>
-      <div class="actions" style="margin-top:10px">
-        <button id="project-new">新建项目</button>
+      <div class="paper-foot"><span id="draft-state"></span><div class="page-arrows"><button id="prev-chapter" aria-label="上一章">‹</button><button id="next-chapter" aria-label="下一章">›</button></div></div>
+    </section>
+    <div class="compose-options"><label><input id="use-chat" type="checkbox" checked>参考聊天</label><label><input id="auto-review" type="checkbox" checked>生成后自动审稿</label></div>
+    <div class="desk-actions"><button id="write-preview" class="quiet">查看写作参考</button><button id="manual">保存为新版本</button><button id="generate" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg>生成正文</button></div>
+  </div>
+  <aside class="inspector" aria-label="章节工具">
+    <nav class="tabs" aria-label="章节工具"><button id="tab-review" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审稿</button><button id="tab-chat" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>写手</button><button id="tab-ledger" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>台账</button></nav>
+    <section id="review-panel" class="tool-panel"><div class="row"><h2>审稿意见</h2><span id="review-state" class="badge"></span></div>
+      <div id="issues"></div><button id="review"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审查当前版本</button>
+      <div class="revision-form">          <label for="instruction">改稿指令</label>
+          <textarea id="instruction" maxlength="10000" placeholder="勾选希望写手处理的问题，也可直接补充要求。"></textarea>
+          <label><input id="revision-use-chat" type="checkbox" checked> 本次参考聊天</label>
+          <div class="actions"><button id="revision-preview">查看改稿参考</button><button id="revise" class="primary">整章改稿</button><button id="revise-selection">只改选段</button></div>
+</div>
+      <button id="to-ledger" class="ledger-link">前往定稿台账<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></button></section>
+        <section class="tool-panel" id="writer-panel" hidden>
+      <div class="row"><h2>写手聊天</h2><span id="chat-model" class="hint"></span>
+        <details class="chat-menu" id="chat-menu"><summary aria-label="聊天菜单">···</summary><div class="popover"><button id="personalize">个性化</button><button id="chat-clear">清空聊天并重来</button></div></details></div>
+      <p class="hint">全书共用</p>
+      <div id="chat-log" role="log" aria-label="全书写手聊天"></div>
+      <div class="chat-composer">
+        <div id="chat-refs" class="actions"></div>
+        <textarea id="chat-input" aria-label="给写手的消息" maxlength="12000" placeholder="和写手讨论，输入 @ 引用章节或版本"></textarea>
+        <div class="actions"><button id="chat-add">＋ 参考资料</button><button id="chat-preview" title="发送前核对问题、引用资料、相关对话和预计输入量">本轮输入</button><button id="chat-send" class="primary">发送</button></div>
+        <p id="chat-status" class="hint" role="status"></p>
       </div>
-      <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
-      <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
-      <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
-    </div>
-  </details>
-  <details class="box" id="config">
-    <summary>模型与 API 设置</summary>
+    </section>
+
+    <section id="ledger-panel" class="tool-panel" hidden>          <h2>定稿台账</h2><label for="notes">本章记录</label>
+          <p class="hint">确认人物知情、事件和伏笔变更。后续章节会引用这里的记录。</p>
+          <textarea id="notes" maxlength="16000"></textarea>
+          <label><input id="override" type="checkbox"> 明确接受审稿问题或按手工定稿导入</label>
+          <button id="approve" class="primary">确认定稿</button>
+</section>
+  </aside>
+  <nav class="mobile-nav" aria-label="移动工作面板"><button id="tab-library">目录</button><button id="tab-body">正文</button><button id="tab-tools">章节工具</button></nav>
+</div>
+<div class="selection-bar" id="selection-bar" role="toolbar" aria-label="选段操作" hidden><button id="chat-selection">引用到聊天</button><button id="selection-revise">只改这段</button><span id="matching-issues"></span><span id="selection-hint" hidden>请先保存正文版本</span></div>
+<div id="settings-page" class="subpage" hidden><div class="subhead"><button class="back" id="settings-back">← 写作台</button><h1>设置</h1></div>
+    <details class="box" id="config">
+    <summary>模型与 API</summary>
     <p class="hint">可使用国内 API、本机或内网模型。填写服务商的 API 接口地址，获取模型后选择并应用。所有请求直连所填地址；程序无需额外账号或第三方验证。密钥只在本次运行期间保留。</p>
     <div class="provider-grid" id="profiles"></div>
   </details>
-  <details class="box" id="writing-settings" open>
+  <details class="box" id="writing-settings">
     <summary>写作设置</summary>
     <div class="writing-fields">
       <details open>
@@ -151,86 +229,45 @@ main{max-width:1800px;padding:12px clamp(12px,2vw,32px) 36px}
       </details>
     </div>
   </details>
-  <nav id="panel-switch" class="actions" aria-label="工作面板"><button id="tab-chat">写手聊天</button><button id="tab-body">正文</button><button id="tab-review">章节审稿</button></nav>
-  <div class="grid" id="workspace" data-panel="body">
-    <aside class="box" id="writer-panel">
-      <div class="row"><h2>写手聊天</h2><span id="chat-model" class="hint"></span>
-        <details class="chat-menu" id="chat-menu"><summary aria-label="聊天菜单">···</summary><div class="popover"><button id="personalize">个性化</button><button id="chat-clear">清空聊天并重来</button></div></details></div>
-      <p class="hint">全书共用</p>
-      <div id="chat-log" role="log" aria-label="全书写手聊天"></div>
-      <div class="chat-composer">
-        <div id="chat-refs" class="actions"></div>
-        <textarea id="chat-input" aria-label="给写手的消息" maxlength="12000" placeholder="和写手讨论，输入 @ 引用章节或版本"></textarea>
-        <div class="actions"><button id="chat-add">＋ 添加参考</button><button id="chat-preview" title="发送前核对问题、引用资料、相关对话和预计输入量">查看本轮输入</button><button id="chat-send" class="primary">发送</button></div>
-        <p id="chat-status" class="hint" role="status"></p>
+  <details class="box" id="project-settings">
+    <summary>项目管理</summary>
+    <div>
+      <label>当前项目<select id="project-select"></select></label>
+      <div class="actions" style="margin-top:10px">
+        <button id="project-save" class="primary">保存项目到本地</button>
+        <button id="project-open">从本地读取项目</button>
+        <button id="project-rename">重命名项目</button>
+        <button id="project-delete">删除当前项目</button>
+        <input id="project-file" type="file" accept=".novelproj,.json" hidden>
       </div>
-    </aside>
-    <div id="chapter-work">
-      <section class="box">
-        <div class="row"><details class="chapter-picker" id="chapter-picker"><summary>当前章节 · <span id="current-chapter"></span></summary>
-          <div class="popover"><input id="chapter-search" type="search" aria-label="搜索章号或标题" placeholder="搜索章号或标题"><div id="chapters" aria-label="章节列表"></div><button id="new-card">新建章节</button></div></details>
-          <div class="actions"><button id="prev-chapter">上一章</button><button id="next-chapter">下一章</button></div>
-          <div class="actions"><button id="chat-card">和写手聊这章</button><button id="save-card">保存章节卡</button></div></div>
-        <details id="card-editor"><summary>章节卡</summary>
-        <div class="card-grid">
-          <label>章号<input id="number" type="number" min="1" max="999999999" step="1"></label>
-          <label>标题<input id="title" maxlength="200"></label>
-        </div>
-        <label>本章内容与篇幅<textarea id="goal" maxlength="12000" placeholder="这一章要发生什么，哪些信息可以揭晓？"></textarea></label>
-        <label>行文节奏<textarea id="pacing" maxlength="6000" placeholder="例如：开场略写交代变化，中段放慢呈现行动，结尾收住；哪些场景详写，哪些信息延后，不再重复上一章的争论。"></textarea></label>
-        <div class="card-grid" style="grid-template-columns:1fr 1fr">
-          <label>人物、地点、伏笔标签<input id="tags" maxlength="1000" placeholder="用逗号分隔"></label>
-          <label>必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9"></label>
-        </div>
-        </details>
-      </section>
-      <div class="desk">
-        <section class="box" id="body-panel">
-          <div class="row"><h2>正文</h2><select id="version" aria-label="稿件版本"></select></div>
-          <div class="actions"><button id="chat-version">引用当前版本</button><button id="chat-selection">引用选中文字</button></div>
-          <div id="work-status" role="status" aria-live="polite">写手与审稿待命</div>
-          <label for="body">可编辑正文</label>
-          <textarea id="body" maxlength="80000" placeholder="生成草稿，或在这里粘贴、编辑自己的正文。"></textarea>
-          <label><input id="use-chat" type="checkbox" checked> 本次参考聊天</label>
-          <div class="actions">
-            <button id="write-preview" title="查看生成当前章节正文时会使用的资料">查看本次写作参考</button>
-            <button id="generate" class="primary">生成正文</button>
-          </div>
-          <label style="margin:8px 0"><input id="auto-review" type="checkbox" checked> 自动审查：生成或改稿后先显示正文，再自动审查</label>
-          <div class="actions"><button id="manual">保存为新版本</button><button id="review">审查当前版本</button></div>
-          <p class="hint" id="draft-state"></p>
-        </section>
-        <section class="box" id="review-panel" aria-labelledby="review-heading" tabindex="0">
-          <div class="row"><h2 id="review-heading">章节审稿</h2><span id="review-state" class="badge"></span></div>
-          <div id="issues"></div>
-          <label for="instruction">改稿指令</label>
-          <textarea id="instruction" maxlength="10000" placeholder="勾选希望写手处理的问题，也可直接补充要求。"></textarea>
-          <label><input id="revision-use-chat" type="checkbox" checked> 本次参考聊天</label>
-          <div class="actions"><button id="revision-preview">查看本次改稿参考</button><button id="revise">整章改稿</button><button id="revise-selection">只改选中文字</button></div>
-          <div class="divider"></div>
-          <label for="notes">定稿台账</label>
-          <p class="hint">确认人物知情、事件和伏笔变更。后续章节会引用这里的记录。</p>
-          <textarea id="notes" maxlength="16000"></textarea>
-          <label><input id="override" type="checkbox"> 明确接受审稿问题或按手工定稿导入</label>
-          <button id="approve" class="primary">确认定稿</button>
-        </section>
+      <div class="actions" style="margin-top:10px">
+        <button id="project-new">新建项目</button>
       </div>
+      <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
+      <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
+      <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
     </div>
-  </div>
-  <section class="box" id="commentary-section">
-    <div class="row"><h2>定稿评论</h2><button id="comment" class="primary">评论现有定稿</button></div>
+  </details>
+
+  <details class="box" id="persona-settings"><summary>评论者人设</summary>
     <label>评论者人设<textarea id="commentator-persona" maxlength="12000" placeholder="例如：一位直率、重视人物可信度的中年文学编辑，说话自然，指出问题时给出具体例子。"></textarea></label>
     <button id="save-commentator-persona">保存评论者人设</button>
     <p class="hint">新评论使用这里的人设；已有对话延续评论生成时的人设，修改后重新评论生效。</p>
-    <p class="hint" id="commentary-hint">配置可选的定稿评论模型，全部已有章节定稿后可手动评论。</p>
-    <div id="commentary-body">尚未进行定稿评论。</div>
+</details>
+  <p class="hint" id="build-version">2026.11.14.1</p>
+</div>
+<div id="commentary-section" class="subpage" hidden><div class="subhead"><button class="back" id="commentary-back">← 写作台</button><h1>定稿评论</h1></div>
+  <div class="letters"><article class="letter"><div class="letter-head"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span id="letter-project"></span></div><h2>编辑来信</h2><div id="commentary-body"></div><div class="letter-sign" id="letter-sign"></div><p class="hint" id="commentary-hint"></p><button id="comment" class="primary">评论现有定稿</button></article>
+  <section class="discussion"><h2><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>和评论者讨论</h2><p class="hint" id="discussion-empty">收到来信后，可以在这里追问或回复。</p>
     <div id="commentary-discussion"></div>
     <div id="commentary-reply-area" hidden>
       <label>回复评论者<textarea id="comment-reply" maxlength="12000" placeholder="回应评论，解释你的考虑，或追问某条修改建议……"></textarea></label>
       <div class="actions"><button id="send-comment-reply" class="primary">发送回复</button><button id="delete-comment">删除当前评论</button></div>
     </div>
-  </section>
+</section></div>
+</div>
 </main>
+<footer class="statusbar"><i class="dot final"></i><div id="status" role="status" aria-live="polite">正在加载……</div><span class="sr-only" id="work-status"></span></footer>
 <dialog id="personalize-dialog" aria-labelledby="personalize-title"><h2 id="personalize-title">个性化</h2>
 <label for="chat-style">本书的写手聊天风格</label><textarea id="chat-style" maxlength="4000" rows="5" placeholder="例如：先给我结论，再给两个可选方向。"></textarea>
 <p class="hint">只用于写手聊天。留空使用默认风格。</p>
@@ -262,7 +299,7 @@ function statusText(message) {
 function renderStatus() {
   const waiting = pendingRequests.get(project)?.replying;
   const message = waiting && !latestStatus.error ? replyPendingText : latestStatus.message;
-  $("status").textContent = message;
+  $("status").textContent = latestStatus.error || waiting ? message : foregroundProgress || message;
   $("work-status").textContent = latestStatus.error ? message : foregroundProgress || message;
   $("status").dataset.tone = latestStatus.error ? "error" : "normal";
 }
@@ -300,28 +337,71 @@ let pendingRefs = [], displayedProject, displayedEpoch, chatRequest = null, refR
 let previewAction = null;
 const composers = new Map(), pendingRequests = new Map();
 let renderedChat = null;
-const panelScroll = {};
 const conversation = () => state.writer_chat || {epoch:0, turns:[]};
-function switchPanel(panel) {
-  const workspace = $("workspace"), old = workspace.dataset.panel;
-  if (panel === old) return;
-  panelScroll[old] = window.scrollY || 0;
-  workspace.dataset.panel = panel;
-  if (window.matchMedia?.("(max-width:960px)").matches)
-    window.scrollTo(0, panelScroll[panel] ?? Math.min(window.scrollY, workspace.offsetTop));
+let activeTool = "review";
+const toolPanels = {review:"review-panel", chat:"writer-panel", ledger:"ledger-panel"};
+function showPage(page) {
+  $("workspace").hidden = page !== "desk";
+  $("settings-page").hidden = page !== "settings";
+  $("commentary-section").hidden = page !== "commentary";
+  $("selection-bar").hidden = true;
+  $("home-link").setAttribute("aria-current", page === "desk" ? "page" : "false");
+  $("settings-link").setAttribute("aria-current", page === "settings" ? "page" : "false");
+
 }
-for (const panel of ["chat","body","review"]) $("tab-" + panel).onclick = () => switchPanel(panel);
+function switchPanel(panel) {
+  showPage("desk");
+  if (toolPanels[panel]) activeTool = panel;
+  const view = panel === "body" || panel === "library" ? panel : "tools";
+  $("workspace").dataset.panel = view;
+  for (const [tool, id] of Object.entries(toolPanels)) {
+    $(id).hidden = tool !== activeTool;
+    $("tab-" + tool).setAttribute("aria-pressed", String(tool === activeTool));
+  }
+  for (const mode of ["body","tools","library"]) $("tab-" + mode).setAttribute("aria-pressed", String(mode === view));
+  syncMarks();
+}
+for (const panel of ["chat","body","review","ledger","library","tools"]) $("tab-" + panel).onclick = () => switchPanel(panel);
+$("to-ledger").onclick = () => switchPanel("ledger");
+$("home-link").onclick = $("settings-back").onclick = $("commentary-back").onclick = () => switchPanel("body");
+function openSettings(section, field) {
+  showPage("settings");
+  $(section).open = true;
+  if (field) {
+    $(field).closest("details").open = true;
+    $(field).focus();
+  } else $(section).scrollIntoView({block:"start"});
+}
+$("settings-link").onclick = () => openSettings("config");
+$("project-link").onclick = () => openSettings("project-settings","project-select");
+for (const key of ["rules","style","review_requirements"]) $("open-" + key).onclick = () => openSettings("writing-settings",key);
+$("open-commentary").onclick = () => showPage("commentary");
 function paintNavigation(chapter) {
-  $("current-chapter").textContent = chapter ? "第 " + chapter.number + " 章 · " + chapter.title : "新章节";
-  $("card-editor").open = !chapter;
+  const number = chapter?.number ?? ((state.chapters.at(-1)?.number ?? 0) + 1);
+  $("chapter-number").textContent = "第 " + number + " 章";
+  $("folio-number").textContent = "CHAPTER " + String(number).padStart(2, "0");
+  $("current-chapter").textContent = chapter?.title || "新章节";
+  $("sheet-title").textContent = chapter?.title || "未命名章节";
+  $("card-editor").open = false;
+  $("card-label").textContent = chapter ? "章节卡" : "填写章节卡";
+  $("card-summary").textContent = chapter?.goal || (chapter ? "查看或编辑章节信息" : "填写本章标题、内容与节奏");
   $("chapter-search").value = "";
+  $("chapter-count").textContent = state.chapters.length;
+  let step = 0;
+  if (chapter) step = 1;
+  if (draft) step = draft.id === chapter?.canon ? 3 : 2;
+  for (let i=0; i<4; i++) {
+    const node = $("step-" + i);
+    node.className = i === step ? "current" : i < step ? "done" : "";
+    node.setAttribute("aria-current", i === step ? "step" : "false");
+  }
 }
 function navigateChapter(number) {
   if (number == null || !canNavigate()) return;
   return task("读取章节……", async () => {
     await load(number);
-    $("chapter-picker").open = false;
-    status("已打开" + $("current-chapter").textContent);
+    switchPanel("body");
+    status("已打开" + $("chapter-number").textContent + " · " + $("current-chapter").textContent);
   });
 }
 function adjacent(delta) {
@@ -333,7 +413,7 @@ $("prev-chapter").onclick = () => navigateChapter(adjacent(-1));
 $("next-chapter").onclick = () => navigateChapter(adjacent(1));
 $("chapter-search").oninput = () => {
   const query = $("chapter-search").value.trim().toLowerCase();
-  for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query);
+  for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query) && !button.title?.toLowerCase().includes(query);
 };
 function refLabel(ref) {
   return [ref.chapter ? "第 " + ref.chapter + " 章" : "", ref.version ? "稿件 #" + ref.version : "",
@@ -482,10 +562,13 @@ function paintChat() {
   log.replaceChildren();
   if (!data.turns.length) log.append(el("p", "可以在这里讨论、试写。正式写作请在正文栏生成，或到章节审稿栏改稿。", "hint"));
   for (const [index, t] of data.turns.entries()) {
+    if (!index || data.turns[index-1].chapter !== t.chapter) {
+      log.append(el("h3", t.chapter ? "第 " + t.chapter + " 章" : "全书讨论", "turn-chapter"));
+    }
     for (const side of ["question","reply"]) {
       const author = side === "question";
       const bubble = el("article", undefined, "chat-turn" + (author ? " user" : ""));
-      bubble.append(el("strong", author ? "作者" + (t.chapter ? " · 第 " + t.chapter + " 章" : "") : "写手 · " + t.model), el("p", t[side]));
+      bubble.append(el("strong", author ? "作者" : "写手 · " + t.model), el("p", t[side]));
       if (author) for (const ref of t.refs) bubble.append(ref.text ? details(ref.label, ref.text) : el("span", ref.label, "badge"));
       if (!author && t.result) bubble.append(el("span", "已保存为稿件 #" + t.result, "badge"));
       const cite = el("button", "引用", "ref-button");
@@ -656,6 +739,7 @@ function hasUnsaved() {
 }
 function canNavigate() { return !hasUnsaved() || confirm("当前有未保存的编辑，继续切换？"); }
 function updateButtons() {
+  if (busy) $("selection-bar").hidden = true;
   for (const id of buttonIds) $(id).disabled = busy;
   $("version").disabled = busy || !draft;
   $("project-select").disabled = busy;
@@ -673,6 +757,7 @@ function updateButtons() {
   }
   if (!busy) {
     const same = active !== null && cardInput().number === active;
+    $("generate").disabled = !same;
     $("manual").disabled = !same;
     $("review").disabled = $("revise").disabled = $("approve").disabled = !same || !draft;
   }
@@ -741,6 +826,7 @@ async function load(number = null, version = null, start = false) {
   active = number;
   paint();
   if (workspace) restoreWorkspace(workspace);
+  if (start) switchPanel("body");
 }
 function paint() {
   $("build-version").textContent = state.build_version + " · 本软件需用户自行配置API。";
@@ -764,12 +850,19 @@ function paint() {
   $("comment-reply").value = "";
   paintCommentary();
   const chapter = state.chapters.find(item => item.number === active);
+  draft = state.draft ?? null;
   paintNavigation(chapter);
   $("chapters").replaceChildren();
   for (const item of state.chapters) {
-    const title = "第 " + item.number + " 章 · " + item.title +
-      (item.stale ? " 〔待复核〕" : item.canon ? " 〔已定稿〕" : "");
-    const button = el("button", title, "chapter" + (item.number === active ? " selected" : ""));
+    const final = item.canon && item.canon === item.latest && !item.stale;
+    const reviewing = item.latest_reviewed || (item.stale && item.canon === item.latest);
+    const phase = final ? "定稿" : reviewing ? "审稿中" : "草稿";
+    const button = el("button", undefined, "chapter" + (item.number === active ? " selected" : ""));
+    button.title = "第 " + item.number + " 章 · " + item.title + " · " + phase + (item.stale ? "（待复核）" : "");
+    button.setAttribute("aria-label",button.title);
+    button.setAttribute("aria-current",item.number === active ? "true" : "false");
+    button.append(el("i",undefined,"dot " + (final ? "final" : reviewing ? "review" : "")),
+      el("span",String(item.number).padStart(2,"0"),"chapter-no"),el("span",item.title,"chapter-name"));
     button.onclick = () => navigateChapter(item.number);
     $("chapters").append(button);
   }
@@ -778,7 +871,6 @@ function paint() {
   $("number").readOnly = Boolean(chapter);
   for (const id of ["title", "goal", "tags", "refs", "pacing"]) $(id).value = chapter?.[id] ?? "";
   cardBaseline = JSON.stringify(cardInput());
-  draft = state.draft ?? null;
   $("version").replaceChildren();
   for (const item of state.versions ?? []) {
     const option = el("option", "稿件 #" + item.id + (chapter?.canon === item.id ? " · 当前定稿" :
@@ -793,7 +885,7 @@ function paint() {
   $("instruction").value = "";
   $("override").checked = false;
   $("notes").value = notesBaseline = draft?.approved ? draft.notes : (draft?.report?.notes ?? "");
-  $("draft-state").textContent = draft ? "稿件 #" + draft.id + "。手动修改后请先保存为新版本。" : "";
+  paintManuscript();
   paintReview();
   paintChat();
 }
@@ -803,7 +895,12 @@ function paintReview() {
   $("review-state").textContent = !report ? "未审" : !draft.current_review ? "审稿已过期" :
     report.issues.length ? report.issues.length + " 个问题" : "未报告问题";
   $("review-state").className = "badge" + (report && (!draft.current_review || report.issues.length) ? " warn" : "");
-  if (!report) { $("issues").append(el("p", "审稿结果会显示在这里。", "hint")); return; }
+  if (!report) {
+    const empty = el("div",undefined,"empty-review");
+    empty.append(el("strong","尚无审稿意见"),el("p",draft ? "审查当前版本后，可在稿纸中定位问题。" : "保存正文版本后，即可开始审稿。"));
+    $("issues").append(empty);
+    return;
+  }
   if (report.draft_characters) $("issues").append(el("p", "本次审查正文：" + report.draft_characters + " 字符", "hint"));
   if (report.model) $("issues").append(el("p", "审稿模型 " + report.model, "hint"));
   if (!draft.current_review) $("issues").append(el("p", "章节卡、前文版本或规则有变化，请重新审查。", "hint"));
@@ -813,11 +910,13 @@ function paintReview() {
   }
   report.issues.forEach((issue, index) => {
     const box = el("article", undefined, "issue");
+    box.id = "issue-" + index;
+    box.tabIndex = -1;
     const label = el("label");
     const check = document.createElement("input");
     check.type = "checkbox";
     check.dataset.issue = index;
-    label.append(check, el("span", issue.severity + " · " + issue.kind));
+    label.append(check, el("span", "#" + (index+1) + "　" + issue.severity + " · " + issue.kind));
     box.append(label, el("p", issue.reason), el("p", "建议：" + issue.suggestion));
     if (issue.draft_quote) {
       const quote = el("p", (issue.draft_verified ? "草稿引文｜" : "草稿引文未找到｜") + issue.draft_quote, "quote");
@@ -881,6 +980,93 @@ function quoteRanges(text, quote) {
   for (let start = normalized.indexOf(needle); start !== -1; start = normalized.indexOf(needle, start + needle.length)) ranges.push([positions[start], positions[start + needle.length - 1] + 1]);
   return ranges;
 }
+let issueRanges = [];
+function syncMarks() {
+  const area = $("body"), marks = $("body-marks");
+  if (area.clientWidth) marks.style.width = area.clientWidth + "px";
+  marks.scrollTop = area.scrollTop;
+}
+function paintManuscript() {
+  const area = $("body"), marks = $("body-marks"), text = area.value;
+  $("word-count").textContent = [...text.replace(/\s/gu,"")].length.toLocaleString("zh-CN") + " 字";
+  $("draft-state").textContent = draftChanged() ? "已编辑 · 待保存" : draft ? "稿件 #" + draft.id : "尚未保存稿件";
+  $("selection-bar").hidden = true;
+  marks.replaceChildren();
+  issueRanges = [];
+  if (draftChanged() || !draft?.report?.issues.length) return;
+  for (const [index, issue] of draft.report.issues.entries()) {
+    for (const [start,end] of quoteRanges(text, issue.draft_quote)) issueRanges.push({start,end,index});
+  }
+  if (!issueRanges.length) return;
+  issueRanges.sort((a,b) => a.start - b.start || b.end - a.end);
+  let offset = 0;
+  for (const {start,end} of issueRanges) {
+    if (end <= offset) continue;
+    if (start > offset) marks.append(el("span", text.slice(offset,start)));
+    marks.append(el("mark",text.slice(Math.max(start,offset),end)));
+    offset = end;
+  }
+  marks.append(el("span",text.slice(offset) + "\u200b"));
+  syncMarks();
+}
+function showSelectionTools(event) {
+  const area = $("body"), bar = $("selection-bar");
+  bar.hidden = true;
+  if (event?.key === "Escape" || busy || document.activeElement !== area || area.selectionStart === area.selectionEnd) return;
+  const hasVersion = Boolean(draft) && !draftChanged();
+  $("chat-selection").disabled = !hasVersion;
+  $("selection-revise").disabled = !hasVersion;
+  $("selection-hint").hidden = hasVersion;
+  const links = $("matching-issues");
+  links.replaceChildren();
+  const matching = issueRanges.filter(({start,end}) => end > area.selectionStart && start < area.selectionEnd);
+  for (const index of new Set(matching.map(range => range.index))) {
+    const link = el("button","对应审稿 #" + (index+1));
+    link.onclick = () => {
+      switchPanel("review");
+      $("issue-" + index).focus();
+    };
+    links.append(link);
+  }
+  const rect = area.getBoundingClientRect();
+  bar.hidden = false;
+  const x = event?.clientX ?? rect.left + rect.width/2;
+  const y = event?.clientY ?? rect.top + 36;
+  bar.style.left = Math.max(8,Math.min(x - bar.offsetWidth/2,window.innerWidth - bar.offsetWidth - 8)) + "px";
+  bar.style.top = Math.max(8,Math.min(y - bar.offsetHeight - 9,window.innerHeight - bar.offsetHeight - 8)) + "px";
+}
+$("body").oninput = paintManuscript;
+$("body").onpointerup = $("body").onkeyup = showSelectionTools;
+$("body").onselectionchange = () => {
+  if (document.activeElement === $("body")) showSelectionTools();
+};
+$("body").onkeydown = event => {
+  if (event.key === "Tab" && !event.shiftKey && !$("selection-bar").hidden && !$("chat-selection").disabled) {
+    event.preventDefault();
+    $("chat-selection").focus();
+  }
+};
+$("body").onscroll = () => { syncMarks(); $("selection-bar").hidden = true; };
+$("selection-bar").onmousedown = event => event.preventDefault();
+document.addEventListener("pointerdown", event => {
+  if (event.target !== $("body") && !$("selection-bar").contains(event.target)) $("selection-bar").hidden = true;
+});
+document.addEventListener("focusin", event => {
+  if (event.target !== $("body") && !$("selection-bar").contains(event.target)) $("selection-bar").hidden = true;
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") $("selection-bar").hidden = true;
+});
+window.addEventListener("resize", () => { syncMarks(); $("selection-bar").hidden = true; });
+if (window.ResizeObserver) new ResizeObserver(syncMarks).observe($("body"));
+$("selection-revise").onclick = () => {
+  if (!selectedReference()) return;
+  switchPanel("review");
+  if (revisionInstruction().trim()) return $("revise-selection").click();
+  $("instruction").focus();
+  status("请填写改稿指令，点击「只改选段」预览本次改写。");
+};
+
 function locateQuote(quote) {
   switchPanel("body");
   const area = $("body"), text = area.value, ranges = quoteRanges(text, quote);
@@ -908,6 +1094,7 @@ function locateQuote(quote) {
     area.focus({preventScroll:true});
     area.setSelectionRange(start, end);
     area.scrollTop = targetTop;
+    syncMarks();
   };
   applySelection();
   requestAnimationFrame(applySelection);
@@ -917,6 +1104,9 @@ function locateQuote(quote) {
 function paintCommentary() {
   const comment = state.commentary;
   $("commentary-body").textContent = comment?.body || "尚未进行定稿评论。";
+  $("letter-project").textContent = state.project_name || "定稿评论";
+  $("letter-sign").textContent = comment ? "—— " + comment.model : "";
+  $("discussion-empty").hidden = Boolean(comment);
   $("commentary-reply-area").hidden = !comment;
   $("commentary-discussion").replaceChildren();
   for (const message of comment?.messages || []) {
@@ -984,6 +1174,7 @@ async function keepEdits(number, id) {
   if (unsavedCard) for (const [key, value] of Object.entries(unsavedCard)) $(key).value = value;
   $("instruction").value = instruction;
   $("override").checked = override;
+  paintManuscript();
 }
 function updateExport() {
   $("export").href = "export?" + new URLSearchParams({project, format:$("export-format").value || "docx"});
@@ -991,7 +1182,7 @@ function updateExport() {
 $("export-format").onchange = updateExport;
 function setNight(night) {
   document.documentElement.dataset.theme = night ? "night" : "day";
-  $("theme-toggle").textContent = night ? "常规模式" : "夜晚模式";
+  $("theme-label").textContent = $("theme-toggle").title = night ? "常规模式" : "夜晚模式";
   $("theme-toggle").setAttribute("aria-pressed", String(night));
 }
 try { setNight(localStorage.getItem("novel-workshop-theme") === "night"); } catch { setNight(false); }
@@ -1040,7 +1231,7 @@ setInterval(autosaveTick, 1000);
 $("new-card").onclick = () => {
   if (canNavigate()) task("打开空白章节卡……", async () => {
     await load();
-    $("chapter-picker").open = false;
+    switchPanel("body");
     $("card-editor").open = true;
     $("title").focus();
     status("填写并保存新的章节卡。");
@@ -1054,7 +1245,7 @@ $("version").onchange = () => {
 function buildProfiles() {
   for (const [role, title] of Object.entries(roles)) {
     const section = el("section", undefined, "profile");
-    section.innerHTML = `<h3>${title}模型</h3>
+    section.innerHTML = `<div class="connection"><h3>${title}模型</h3><span id="${role}-connection" class="badge"></span></div>
       <label>服务商<select id="${role}-provider"></select></label>
       <label>服务商模型列表<select id="${role}-models"><option value="">先获取模型列表，或在下方手动填写</option></select></label>
       <label>模型 ID（可手动填写）<input id="${role}-model" autocomplete="off" placeholder="选择列表中的模型，或粘贴控制台的模型 ID"></label>
@@ -1077,6 +1268,7 @@ function buildProfiles() {
       $(role + "-provider").append(option);
     }
     paintProfile(role, state.settings[role]);
+    section.oninput = () => connectionStatus(role,"待应用");
     $(role + "-provider").onchange = () => {
       const preset = state.providers[$(role + "-provider").value];
       $(role + "-protocol").value = preset.suffix === "/responses" ? "responses" : preset.suffix === "/messages" ? "messages" : "chat";
@@ -1122,7 +1314,15 @@ function buildProfiles() {
       const profile = await action("settings", {role, ...profileInput(role), key:$(role + "-key").value});
       paintProfile(role, profile);
       status("正在直连 " + profile.base + state.providers[profile.provider].suffix);
-      const result = await action("test-provider", {role});
+      connectionStatus(role,"测试中");
+      let result;
+      try {
+        result = await action("test-provider", {role});
+        connectionStatus(role,"已连接");
+      } catch (error) {
+        connectionStatus(role,"连接失败");
+        throw error;
+      }
       status(title + "连接成功。实际请求地址：" + result.endpoint);
     });
     $(role + "-clear").onclick = () => task("清除" + title + "密钥……", async () => {
@@ -1152,7 +1352,13 @@ function profileInput(role) {
   return {provider:$(role + "-provider").value, base:$(role + "-base").value.trim(),
     model:$(role + "-model").value.trim(), ...(role === "writer" ? {input_limit:Number($("writer-limit").value)} : {}), protocol:$(role + "-protocol").value};
 }
+function connectionStatus(role, message) {
+  const badge = $(role + "-connection");
+  badge.textContent = message;
+  badge.className = "badge" + (message === "连接失败" ? " warn" : "");
+}
 function paintProfile(role, profile) {
+  connectionStatus(role, profile.configured ? "待测试" : "未配置");
   if (role === "writer") {
     profile.input_limit ??= 52000;
     $("writer-limit").value = profile.input_limit;
@@ -1171,7 +1377,7 @@ function requireAppliedProfiles(selected, ignoreKey = false) {
     const form = profileInput(role);
     if (Object.entries(form).some(([field, value]) => value !== applied[role][field])
         || (!ignoreKey && $(role + "-key").value)) {
-      $("config").open = true;
+      openSettings("config");
       throw Error("请先应用" + roles[role] + "模型设置。");
     }
   }
@@ -1196,6 +1402,7 @@ function restoreWorkspace(value) {
   $("override").checked = value.override;
   $("commentator-persona").value = value.commentator_persona ?? state.commentator_persona ?? "";
   $("comment-reply").value = value.comment_reply ?? "";
+  paintManuscript();
 }
 $("project-select").onchange = () => {
   const next = $("project-select").value;
@@ -1253,7 +1460,7 @@ $("comment").onclick = () => {
     state.commentary_stale = false;
     $("comment-reply").value = "";
     paintCommentary();
-    status("定稿评论已完成，显示在页面最下方。");
+    status("定稿评论已完成。");
   });
 };
 $("send-comment-reply").onclick = () => task("评论者正在回复…", async () => {
@@ -1331,7 +1538,7 @@ $("save-rules").onclick = () => task("保存规则……", async () => {
 $("save-card").onclick = () => task("保存章节卡……", async () => {
   const input = cardInput();
   if (active === null && state.chapters.some(item => item.number === input.number)) {
-    throw Error("这个章号已存在，请从顶部选择该章编辑。");
+    throw Error("这个章号已存在，请从目录选择该章编辑。");
   }
   await action("card", input);
   cardBaseline = JSON.stringify(input);
@@ -1386,7 +1593,7 @@ window.addEventListener("beforeunload", event => {
 });
 task("正在加载……", async () => {
   await load(null, null, true);
-  status(project ? "请自行配置 API，保存章节卡后开始写作。" : "请新建项目或从本地读取项目。");
+  status(project ? (active ? "写作台已就绪。" : "打开章节卡，填写并保存第一章。") : "请新建项目或从本地读取项目。");
 });
 </script>
 </body>

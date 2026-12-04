@@ -365,6 +365,7 @@ class Workshop:
         with database(self.paths[project]) as db:
             db.execute("BEGIN")
             rows = db.execute("""SELECT c.*, (SELECT MAX(id) FROM drafts WHERE chapter=c.number) AS latest,
+                                  (SELECT report IS NOT NULL FROM drafts WHERE chapter=c.number ORDER BY id DESC LIMIT 1) AS latest_reviewed,
                                   d.report AS canon_report
                                   FROM chapters c LEFT JOIN drafts d ON d.id=c.canon ORDER BY number""")
             workspace = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
