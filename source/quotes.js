@@ -43,7 +43,7 @@ function paintManuscript() {
   $("selection-bar").hidden = true;
   marks.replaceChildren();
   issueRanges = [];
-  if (draftChanged() || !draft?.report?.issues.length) return;
+  if (!aiFeatures().review || draftChanged() || !draft?.report?.issues.length) return;
   for (const [index, issue] of draft.report.issues.entries()) {
     for (const [start,end] of quoteRanges(text, issue.draft_quote, true)) issueRanges.push({start,end,index});
   }
@@ -65,10 +65,12 @@ function showSelectionTools(event) {
   if (event?.key === "Escape" || busy || document.activeElement !== area || area.selectionStart === area.selectionEnd) return;
   const hasVersion = Boolean(draft) && !draftChanged();
   $("chat-selection").disabled = !hasVersion;
-  $("selection-hint").hidden = hasVersion;
+  const chatting = aiFeatures().writer !== "none";
+  $("selection-hint").hidden = !chatting || hasVersion;
   const links = $("matching-issues");
   links.replaceChildren();
   const matching = issueRanges.filter(({start,end}) => end > area.selectionStart && start < area.selectionEnd);
+  if (!chatting && !matching.length) return;
   for (const index of new Set(matching.map(range => range.index))) {
     const link = el("button","对应审稿 #" + (index+1));
     link.onclick = () => {
@@ -90,9 +92,12 @@ $("body").onselectionchange = () => {
   if (document.activeElement === $("body")) showSelectionTools();
 };
 $("body").onkeydown = event => {
-  if (event.key === "Tab" && !event.shiftKey && !$("selection-bar").hidden && !$("chat-selection").disabled) {
+  if (event.key !== "Tab" || event.shiftKey || $("selection-bar").hidden) return;
+  const target = $("chat-selection").hidden || $("chat-selection").disabled ?
+    $("matching-issues").firstElementChild : $("chat-selection");
+  if (target) {
     event.preventDefault();
-    $("chat-selection").focus();
+    target.focus();
   }
 };
 $("body").onscroll = () => { syncMarks(); $("selection-bar").hidden = true; };

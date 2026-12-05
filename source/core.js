@@ -51,7 +51,24 @@ let renderedChat = null;
 const conversation = () => state.writer_chat || {epoch:0, turns:[]};
 let activeTool = "review";
 const toolPanels = {review:"review-panel", chat:"writer-panel", ledger:"ledger-panel"};
+const defaultAiFeatures = {writer:"write", review:true, comment:true};
+const aiFeatures = () => state.ai_features ?? defaultAiFeatures;
+function toolVisible(tool) {
+  const {writer,review} = aiFeatures();
+  return tool === "ledger" || (tool === "chat" ? writer !== "none" : review || writer === "write");
+}
+function paintToolPanels() {
+  if (!toolVisible(activeTool)) activeTool = toolVisible("chat") ? "chat" : "ledger";
+  for (const [tool, id] of Object.entries(toolPanels)) {
+    $(id).hidden = tool !== activeTool;
+    $("tab-" + tool).hidden = !toolVisible(tool);
+    $("tab-" + tool).setAttribute("aria-pressed", String(tool === activeTool));
+  }
+  $("tool-tabs").hidden = !toolVisible("chat") && !toolVisible("review");
+}
 function showPage(page) {
+  if (page === "commentary" && !aiFeatures().comment) page = "desk";
+  if (page === "commentary" && $("commentary-section").hidden) $("persona-settings").open = false;
   $("workspace").hidden = page !== "desk";
   $("settings-page").hidden = page !== "settings";
   $("commentary-section").hidden = page !== "commentary";
@@ -63,13 +80,10 @@ function showPage(page) {
 }
 function switchPanel(panel) {
   showPage("desk");
-  if (toolPanels[panel]) activeTool = panel;
+  if (toolPanels[panel] && toolVisible(panel)) activeTool = panel;
   const view = panel === "body" || panel === "library" ? panel : "tools";
   $("workspace").dataset.panel = view;
-  for (const [tool, id] of Object.entries(toolPanels)) {
-    $(id).hidden = tool !== activeTool;
-    $("tab-" + tool).setAttribute("aria-pressed", String(tool === activeTool));
-  }
+  paintToolPanels();
   for (const mode of ["body","tools","library"]) $("tab-" + mode).setAttribute("aria-pressed", String(mode === view));
   syncMarks();
 }
@@ -77,6 +91,7 @@ for (const panel of ["chat","body","review","ledger","library","tools"]) $("tab-
 $("to-ledger").onclick = () => switchPanel("ledger");
 $("home-link").onclick = () => switchPanel("body");
 function openSettings() {
+  $("ai-settings").open = false;
   $("config").open = false;
   $("font-settings").open = false;
   $("night-settings").open = false;
@@ -132,9 +147,17 @@ function paintNavigation(chapter) {
   $("card-summary").textContent = chapter?.goal || (chapter ? "查看或编辑章节信息" : "填写本章标题、内容与节奏");
   $("chapter-search").value = "";
   $("chapter-count").textContent = state.chapters.length;
+  paintChapterProgress(chapter);
+}
+function paintChapterProgress(chapter) {
+  const {writer,review} = aiFeatures();
+  const middle = review || writer === "write";
+  $("step-2").hidden = !middle;
+  $("review-step-label").textContent = review ? (writer === "write" ? "审稿·改稿" : "审稿") : "改稿";
+  $("final-step-number").textContent = middle ? "4" : "3";
   let step = 0;
   if (chapter) step = 1;
-  if (draft) step = draft.id === chapter?.canon ? 3 : 2;
+  if (draft) step = draft.id === chapter?.canon ? 3 : (middle ? 2 : 1);
   for (let i=0; i<4; i++) {
     const node = $("step-" + i);
     node.className = i === step ? "current" : i < step ? "done" : "";

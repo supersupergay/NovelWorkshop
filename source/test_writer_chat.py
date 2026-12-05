@@ -78,6 +78,33 @@ class WriterChatTests(unittest.TestCase):
         self.act("chat-style", style="")
         self.assertNotIn("chat_style", self.act("chat-preview", **{**request, "epoch":1})["payload"])
 
+    def test_writer_modes_change_the_model_prompt_and_block_disabled_actions(self):
+        self.assertEqual(self.app.state("main")["ai_features"], novel.DEFAULT_AI_FEATURES)
+        self.send("想正式改写。")
+        self.assertIn("当前环境包含 AI 写作", self.calls[-1][1])
+        request = dict(epoch=0, question="想正式写下一章。")
+        preview = self.act("chat-preview", **request)
+        features = {"writer":"chat", "review":False, "comment":False}
+        self.act("ai-features", features=features)
+        with self.assertRaisesRegex(novel.AppError, "已变化"):
+            self.act("chat-send", token=preview["token"], **request)
+        self.send(request["question"])
+        self.assertIn("当前环境仅允许 AI 聊天", self.calls[-1][1])
+        self.assertNotIn("在正文栏发起", self.calls[-1][1])
+        self.assertEqual(novel.Workshop(self.directory).state("main")["ai_features"], features)
+        calls = len(self.calls)
+        for action in ("generate", "write-preview", "revise", "selection", "revision-preview", "review",
+                       "comment", "comment-reply"):
+            with self.subTest(action=action), self.assertRaisesRegex(novel.AppError, "已关闭"):
+                self.act(action, number=1)
+        self.act("ai-features", features={**features, "writer":"none"})
+        for action, data in (("chat-preview", request), ("chat-send", request),
+                             ("test-provider", {"role":"writer"}), ("list-models", {"role":"reviewer"})):
+            with self.subTest(action=action), self.assertRaisesRegex(novel.AppError, "已关闭"):
+                self.act(action, **data)
+        self.assertEqual(len(self.calls), calls)
+        self.assertEqual(len(self.app.state("main")["writer_chat"]["turns"]), 2)
+
     def test_blank_chat_and_explicit_old_drafts_and_card(self):
         self.send("还没建章节，讨论视角。")
         refs = []

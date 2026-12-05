@@ -79,6 +79,26 @@ def get_setting(db, key, default=""):
     return row["value"] if row else default
 
 
+DEFAULT_AI_FEATURES = {"writer": "write", "review": True, "comment": True}
+AI_ACTIONS = {
+    "generate": "write", "revise": "write", "selection": "write",
+    "write-preview": "write", "revision-preview": "write",
+    "chat-versions": "chat", "review": "review",
+    "comment": "comment", "comment-reply": "comment",
+}
+
+
+def check_ai_feature(features, feature):
+    available = {
+        "chat": features["writer"] != "none",
+        "write": features["writer"] == "write",
+        "review": features["review"],
+        "comment": features["comment"],
+    }
+    if not available[feature]:
+        raise AppError("此 AI 功能已关闭，可在「设置 → 你想让AI帮你做什么」中开启。")
+
+
 def get_style(db):
     row = db.execute("SELECT value FROM settings WHERE key='style'").fetchone()
     return row["value"] if row else ""
@@ -488,12 +508,21 @@ class Workshop:
             self.settings[role] = profile
             return self.profile_state(profile)
 
+    def ai_features(self):
+        with database(self.profile_path) as db:
+            return json.loads(get_setting(db, "ai_features", json.dumps(DEFAULT_AI_FEATURES)))
+
+    def writer_chat_system(self):
+        features = self.ai_features()
+        check_ai_feature(features, "chat")
+        return chat.CHAT_SYSTEM + chat.CHAT_MODES[features["writer"]]
+
     def state(self, project, number=None, selected=None):
         if not project:
             with database(self.profile_path) as db:
                 fonts = json.loads(get_setting(db, "fonts", "{}"))
                 palette = get_setting(db, "night_palette", "forest")
-            return {"fonts":fonts, "night_palette":palette, "rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
+            return {"ai_features":self.ai_features(), "fonts":fonts, "night_palette":palette, "rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
                     "auto_review":True, "chat_style":"", "commentator_persona":"", "workspace":None, "save_directory":"",
                     "can_comment":False, "commentary_stale":False, "commentary_token":"", "providers":public_presets(),
                     "build_version":BUILD_VERSION, "project_id":"", "projects":self.projects.entries(), "project_name":"",
@@ -513,6 +542,9 @@ class Workshop:
                       "commentator_persona": get_setting(db, "commentator_persona"),
                       "workspace": json.loads(workspace["value"]) if workspace else None}
             result["writer_chat"] = chat.read(db)
+            finals = self.commentary_rows(db, include_body=bool(result["commentary"]))
+            result["can_comment"] = self.commentary_ready(finals)
+            result["commentary_stale"] = bool(result["commentary"] and result["commentary"].get("signature") != self.final_signature(finals))
             for row in rows:
                 entry = dict(row)
                 report = entry.pop("canon_report")
@@ -538,9 +570,7 @@ class Workshop:
             result["settings"] = {role: self.profile_state(profile) for role, profile in self.settings.items()}
         result["project_id"] = project
         result["save_directory"] = str(self.paths[project].parent.resolve())
-        result["can_comment"] = bool(result["chapters"]) and all(c["canon"] is not None and c["canon"] == c["latest"] for c in result["chapters"])
-        with database(self.paths[project]) as db:
-            result["commentary_stale"] = bool(result["commentary"] and result["commentary"].get("signature") != self.final_signature(db))
+        result["ai_features"] = self.ai_features()
         result["commentary_token"] = self.comment_token(result["commentary"])
         with database(self.profile_path) as db:
             result["night_mode"] = get_setting(db, "night_mode", "false") == "true"
@@ -597,6 +627,15 @@ class Workshop:
             lock.release()
 
     def action(self, project, action, data, emit=None):
+        if action == "ai-features":
+            features = data.get("features")
+            if (not isinstance(features, dict) or set(features) != {"writer", "review", "comment"}
+                    or features["writer"] not in ("none", "chat", "write")
+                    or any(type(features[key]) is not bool for key in ("review", "comment"))):
+                raise AppError("AI 功能设置无效。")
+            with database(self.profile_path) as db:
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('ai_features',?)", (json.dumps(features),))
+            return {"ai_features": features}
         if action == "fonts":
             fonts = data.get("fonts")
             if not isinstance(fonts, dict) or set(fonts) != {"body", "chat", "comment"}:
@@ -636,6 +675,9 @@ class Workshop:
                 with database(self.paths[project]) as db:
                     if data["layout"] != get_setting(db, "layout"):
                         raise AppError("章节顺序已在其他页面更新，请刷新后继续。")
+            feature = AI_ACTIONS.get(action)
+            if feature:
+                check_ai_feature(self.ai_features(), feature)
             stream_id = data.get("stream_id")
             if stream_id is not None:
                 if action not in {"generate","selection","revise","comment","comment-reply"} or not isinstance(stream_id, str) or not re.fullmatch("[a-zA-Z0-9-]{8,80}", stream_id):
@@ -670,7 +712,7 @@ class Workshop:
         if (required or "token" in data) and data.get("token") != preview["token"]:
             raise AppError("本次参考或模型已变化，请重新查看并确认。")
 
-    def chat_input(self, db, conversation, data, profile):
+    def chat_input(self, db, conversation, data, profile, system):
         if "count" in data and data["count"] != len(conversation["turns"]):
             raise AppError("本书聊天已在其他页面更新，请刷新后继续。")
         question = clean_text(data.get("question"), "聊天内容", 12000, True)
@@ -691,8 +733,8 @@ class Workshop:
             payload["chat_style"] = style
         chat.assemble(db, conversation, payload, refs, number, question,
                       profile.get("input_limit", chat.DEFAULT_LIMIT),
-                      chat.overhead(chat.CHAT_SYSTEM, chat.CHAT_SCHEMA), True)
-        return refs, chat.preview(profile, chat.CHAT_SYSTEM, chat.CHAT_SCHEMA, payload)
+                      chat.overhead(system, chat.CHAT_SCHEMA), True)
+        return refs, chat.preview(profile, system, chat.CHAT_SCHEMA, payload)
 
     def send_chat(self, project, data):
         # Release the workshop lock during inference so the author can clear a pending reply.
@@ -705,10 +747,11 @@ class Workshop:
                 count = len(conversation["turns"])
                 layout = get_setting(db, "layout")
                 profile = dict(self.settings["writer"])
-                refs, preview = self.chat_input(db, conversation, data, profile)
+                system = self.writer_chat_system()
+                refs, preview = self.chat_input(db, conversation, data, profile, system)
                 self.check_preview(preview, data, required=True)
                 number = data.get("number")
-        answer = call_model(profile, "writer", chat.CHAT_SYSTEM, preview["payload"], chat.CHAT_SCHEMA)
+        answer = call_model(profile, "writer", system, preview["payload"], chat.CHAT_SCHEMA)
         reply = clean_text(answer["reply"], "写手回复", 79000, True)
         summary = clean_text(answer["summary"], "聊天摘要", 4000, True)
         with self.project_lock(project):
@@ -811,6 +854,8 @@ class Workshop:
             role = clean_text(data.get("role"), "角色", 20, True)
             if role not in ROLE_NAMES:
                 raise AppError("未知模型角色。")
+            if action in {"list-models", "test-provider"}:
+                check_ai_feature(self.ai_features(), {"writer":"chat", "reviewer":"review", "commentator":"comment"}[role])
             if action == "list-models":
                 return list_models(self.input_profile(role, data, require_model=False))
             if action == "settings":
@@ -915,10 +960,10 @@ class Workshop:
                 db.execute("BEGIN")
                 old_comment = json.loads(get_setting(db, "commentary", "null"))
                 old_token = self.comment_token(old_comment)
-                rows = db.execute("SELECT COALESCE(c.position,c.number) number,c.title,c.canon,d.body,(SELECT MAX(id) FROM drafts WHERE chapter=c.number) AS latest FROM chapters c LEFT JOIN drafts d ON d.id=c.canon ORDER BY COALESCE(c.position,c.number)").fetchall()
-                if not rows or any(not r["canon"] or r["canon"] != r["latest"] for r in rows):
+                rows = self.commentary_rows(db)
+                if not self.commentary_ready(rows):
                     raise AppError("已有章节必须全部定稿，且不能有尚未定稿的新版本，才能评论。")
-                signature = self.final_signature(db)
+                signature = self.final_signature(rows)
                 manuscripts = [{"number": r["number"], "title": r["title"], "body": r["body"]} for r in rows]
                 persona = get_setting(db, "commentator_persona")
             payload = {"final_chapters": manuscripts, "commentator_persona": persona}
@@ -947,7 +992,7 @@ class Workshop:
                 comment = {**old_comment, "messages": [*messages, {"role":"user", "content":reply}, {"role":"assistant", "content":body}]}
             with database(self.paths[project]) as db:
                 db.execute("BEGIN IMMEDIATE")
-                if signature != self.final_signature(db):
+                if signature != self.final_signature(self.commentary_rows(db)):
                     raise AppError("评论期间定稿已改变，请重新评论。")
                 if old_token != self.comment_token(json.loads(get_setting(db, "commentary", "null"))):
                     raise AppError("评论对话已更新，本次结果没有覆盖新内容。")
@@ -978,7 +1023,7 @@ class Workshop:
                         db.execute("UPDATE settings SET value=? WHERE key='workspace'", (chat.encoded(workspace),))
                     return conversation
                 profile = self.settings["writer"]
-                _, preview = self.chat_input(db, conversation, data, profile)
+                _, preview = self.chat_input(db, conversation, data, profile, self.writer_chat_system())
                 return preview
         number = number_arg(data, "number")
         with self.lock:
@@ -1096,12 +1141,15 @@ class Workshop:
         if action == "approve":
             identifier = number_arg(data, "version")
             notes = clean_text(data.get("notes", ""), "定稿台账", 16000)
+            review_enabled = self.ai_features()["review"]
             with database(path) as db:
                 db.execute("BEGIN IMMEDIATE")
                 card = chapter(db, number)
                 row = version(db, number, identifier)
                 report = json.loads(row["report"]) if row["report"] else None
-                if report and not review_is_current(db, number, report):
+                if not review_enabled and data.get("override") is not True:
+                    raise AppError("请确认按手工定稿。")
+                if review_enabled and report and not review_is_current(db, number, report):
                     raise AppError("审稿依据已经过期，请先重新审稿。")
                 if not report and data.get("override") is not True:
                     raise AppError("请先审稿，或明确选择按手工定稿导入。")
@@ -1123,9 +1171,22 @@ class Workshop:
         return hashlib.sha256(json.dumps(comment, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
     @staticmethod
-    def final_signature(db):
-        rows = [tuple(row) for row in db.execute("SELECT COALESCE(c.position,c.number) number,c.title,c.canon,d.body,(SELECT MAX(id) FROM drafts WHERE chapter=c.number) FROM chapters c LEFT JOIN drafts d ON d.id=c.canon ORDER BY COALESCE(c.position,c.number)")]
-        return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()
+    def commentary_rows(db, include_body=True):
+        return db.execute("""
+            SELECT COALESCE(c.position,c.number) AS number, c.title, d.id AS final, CASE WHEN ? THEN d.body END AS body,
+                   (SELECT MAX(id) FROM drafts WHERE chapter=c.number) AS latest
+            FROM chapters c LEFT JOIN drafts d ON d.id=(
+                SELECT MAX(id) FROM drafts WHERE chapter=c.number AND approved=1)
+            ORDER BY COALESCE(c.position,c.number)
+        """, (include_body,)).fetchall()
+
+    @staticmethod
+    def commentary_ready(rows):
+        return bool(rows) and all(row["final"] is not None and row["final"] == row["latest"] for row in rows)
+
+    @staticmethod
+    def final_signature(rows):
+        return hashlib.sha256(json.dumps([tuple(row) for row in rows], ensure_ascii=False).encode()).hexdigest()
 
     def run_review(self, path, number, identifier, settings, project=None):
         if project:
@@ -1185,7 +1246,7 @@ def handler(workshop, token):
             project = query.get("project", ["main"])[0]
             if route == "state" and project not in workshop.paths:
                 project = next(iter(workshop.paths), "")
-            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/fonts", "action/night-palette", "progress"}:
+            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/fonts", "action/night-palette", "action/ai-features", "progress"}:
                 raise AppError("项目无效。")
             if not post and route == "progress":
                 return self.json_response(200, workshop.progress.get(project, {"stage":"idle", "message":""}))
