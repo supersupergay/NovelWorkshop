@@ -18,7 +18,7 @@ function paintPending() {
   }
 }
 function addRef(ref, label) {
-  if (chatRequest) return;
+  if (chatRequest || aiFeatures().writer === "none") return;
   if (label) ref.label = label;
   if (!pendingRefs.some(old => JSON.stringify(old) === JSON.stringify(ref))) pendingRefs.push(ref);
   paintPending();
@@ -157,7 +157,7 @@ function paintChat() {
   renderedChat = revision;
   const top = log.scrollTop, atEnd = log.scrollHeight - log.clientHeight - top < 12;
   log.replaceChildren();
-  if (!data.turns.length) log.append(el("p", "可以在这里讨论、试写。正式写作请在正文栏生成，或到章节审稿栏改稿。", "hint"));
+  if (!data.turns.length) log.append(el("p", "可以在这里和写手讨论或试写。", "hint"));
   for (const [index, t] of data.turns.entries()) {
     if (!index || data.turns[index-1].chapter !== t.chapter) {
       log.append(el("h3", t.chapter ? "第 " + displayed(t.chapter) + " 章" : "全书讨论", "turn-chapter"));
@@ -211,17 +211,18 @@ $("preview-confirm").onclick = () => {
 };
 function updateChatButtons() {
   const locked = busy || !project;
-  for (const id of ["chat-add","chat-send","chat-preview"]) $(id).disabled = locked || Boolean(chatRequest);
-  $("chat-input").disabled = !project || Boolean(chatRequest);
+  const chatLocked = locked || aiFeatures().writer === "none";
+  for (const id of ["chat-add","chat-send","chat-preview"]) $(id).disabled = chatLocked || Boolean(chatRequest);
+  $("chat-input").disabled = !project || aiFeatures().writer === "none" || Boolean(chatRequest);
   for (const cite of $("chat-log").querySelectorAll("button")) cite.disabled = locked || Boolean(chatRequest);
   $("personalize").disabled = $("chat-clear").disabled = locked;
   $("chat-card").disabled = locked || !active;
   $("chat-version").disabled = $("chat-selection").disabled = locked || !draft;
-  $("revision-preview").disabled = $("revise-selection").disabled = locked || !draft;
-  $("write-preview").disabled = locked || !active;
+  $("revision-preview").disabled = $("revise-selection").disabled = locked || !draft || aiFeatures().writer !== "write";
+  $("write-preview").disabled = locked || !active || aiFeatures().writer !== "write";
 }
 async function sendChat(show) {
-  if (busy || chatRequest) return;
+  if (busy || chatRequest || aiFeatures().writer === "none") return;
   const data = {epoch:conversation().epoch, count:conversation().turns.length, number:active, version:draft?.id ?? null,
     question:$("chat-input").value, refs:[...pendingRefs]};
   const requestedProject = project, ticket = {epoch:data.epoch};

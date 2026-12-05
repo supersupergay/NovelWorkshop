@@ -193,5 +193,13 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  await click('chat-clear');
  assert.equal(run('conversation().turns.length'),0);
  assert.equal(elements.get('body').value,'新版本');
+ elements.get('diff-base').value=run('state.versions[1].id');
+ await click('compare');
+ assert(!elements.get('diff-result').hidden);
+ assert(elements.get('diff-result').children.some(node=>node.tagName==='ins'));
+ await click('hide-diff');
+ assert(elements.get('diff-result').hidden);
+ await click('compare');
+ assert(!elements.get('diff-result').hidden);
  console.log('PASS: actual UI event script + live HTTP server: initial collapse, field order, new-project dialog, pacing and requirements, generation/revision/review/finalization, directory relocation, direct project save, optional commentator configuration, manual commentary, final-only payload, gating and stale display; body-before-review ordering, auto toggle and manual review, retry/failure preservation, quote selection, persona, reply success/failure and confirmed/cancelled deletion.');
 })().catch(e=>{console.error(e);process.exitCode=1;}) .finally(async()=>{for(const id of intervals)clearInterval(id);if(modelServer)modelServer.close();if(proc.exitCode===null && proc.signalCode===null){const stopped=new Promise(done=>proc.once('exit',done));proc.kill();await stopped;}fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});

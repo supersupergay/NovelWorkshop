@@ -1,3 +1,4 @@
+const profilePanels = {};
 function buildProfiles() {
   for (const [role, title] of Object.entries(roles)) {
     const section = el("section", undefined, "profile");
@@ -17,6 +18,7 @@ function buildProfiles() {
       <p class="hint endpoint" id="${role}-key-state"></p>
       <div class="actions"><button id="${role}-fetch">获取模型列表</button><button id="${role}-save">应用设置</button>
         <button id="${role}-test">应用并测试连接</button><button id="${role}-clear">清除密钥</button></div>`;
+    profilePanels[role] = section;
     $("profiles").append(section);
     const priority = ["custom_endpoint","mimo","deepseek","qwen","kimi","glm","ark","minimax","siliconflow","ollama","lmstudio",
       "custom_chat","custom_responses","custom_messages"];
