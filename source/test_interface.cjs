@@ -56,7 +56,7 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  assert(html.indexOf('id="rules"')<html.indexOf('id="style"'));
  assert(html.indexOf('id="style"')<html.indexOf('id="review_requirements"'));
  assert.equal(run('state.projects.length'),1);assert(!html.includes('内置演示'));
- elements.get('title').value='初章';elements.get('pacing').value='中段放慢，结尾收住';await click('save-card');
+ elements.get('title').value='初章';elements.get('pacing').value='中段放慢，结尾收住';elements.get('title').oninput();await click('save-card');
  elements.get('review_requirements').value='注意重复解释';await click('save-review-requirements');
  elements.get('body').value='一段手工正文。';await click('manual');
  const directory=path.join(root,'中文目录 with spaces');elements.get('save-directory').value=directory;await click('apply-directory');
@@ -83,7 +83,7 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  await click('project-new');assert(elements.get('new-project-dialog').open);
  elements.get('project-name').value='UI 新项目';await click('create-project');
  assert(!elements.get('new-project-dialog').open);assert.equal(run('state.project_name'),'UI 新项目');assert(!elements.get('config').open);
- elements.get('title').value='新章节';await click('save-card');
+ elements.get('title').value='新章节';elements.get('title').oninput();await click('save-card');
  elements.get('body').value='尚未定稿';await click('manual');
  elements.get('override').checked=true;await click('approve');
  const protectedVersion=elements.get('clean-list').children.find(label=>label.children[1].textContent.includes('已定稿'));
@@ -133,7 +133,7 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  reviewMode='good';await click('review');assert.equal(reviewCalls,5);await click('approve');
  await configure('commentator','reader');assert(!elements.get('comment').disabled);assert.equal(modelCalls,0);
  elements.get('commentator-persona').value='一位直率的老编辑';
- await click('comment');assert(elements.get('commentary-body').textContent.includes('读完后'));assert.equal(modelCalls,1);assert.equal(elements.get('commentary-reply-area').hidden,false);
+ await click('comment');assert(elements.get('commentary-body').textContent.includes('读完后'));assert(!elements.get('letter-date').hidden);assert.equal(modelCalls,1);assert.equal(elements.get('commentary-reply-area').hidden,false);
  elements.get('comment-reply').value='请解释你的建议';await click('send-comment-reply');assert.equal(run('state.commentary.messages.length'),2);assert.equal(elements.get('commentary-discussion').children.length,2);assert.equal(elements.get('comment-reply').value,'');
  readerFail=true;elements.get('comment-reply').value='失败时不要丢掉这条输入';await elements.get('send-comment-reply').onclick();await wait();assert.equal(elements.get('status').dataset.tone,'error');assert.equal(elements.get('comment-reply').value,'失败时不要丢掉这条输入');assert.equal(run('state.commentary.messages.length'),2);readerFail=false;
  const deleteCount=()=>routes.filter(r=>r.route.startsWith('action/delete-comment?')).length;
@@ -142,7 +142,7 @@ async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabl
  await run('load(active,draft.id)');run('updateButtons()');assert.equal(elements.get('commentary-reply-area').hidden,true);
  await click('comment');
  const callsBefore=modelCalls;
- elements.get('body').value='新版本';await click('manual');assert(elements.get('comment').disabled);assert(elements.get('send-comment-reply').disabled);assert(elements.get('commentary-hint').textContent.includes('过期'));assert.equal(modelCalls,callsBefore);
+ elements.get('body').value='新版本';await click('manual');assert(elements.get('comment').disabled);assert(elements.get('send-comment-reply').disabled);assert(!elements.get('commentary-stale-banner').hidden);assert.equal(modelCalls,callsBefore);
  // A full manuscript reference is previewed before sending to the configured writer.
  const versionCount=run('state.versions.length');
  await click('personalize');assert(elements.get('personalize-dialog').open);

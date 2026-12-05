@@ -41,7 +41,7 @@
     <div class="library-heading"><h2>章节目录</h2><span class="count" id="chapter-count">0</span><button id="new-card" title="新建章节" aria-label="新建章节"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></button></div>
     <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="chapter-search" type="search" aria-label="搜索章号或标题" placeholder="搜索章号或标题"></label>
     <div id="chapters" aria-label="章节列表"></div>
-  <details id="next-plan"><summary>草拟下一章</summary>
+  <details id="next-plan"><summary class="section-summary"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg>草拟下一章<svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></summary>
     <label>标题<input id="next-title" maxlength="200"></label>
     <label>章节目标<textarea id="next-goal" maxlength="12000"></textarea></label>
     <button id="use-next">填入新章节卡</button>
@@ -50,32 +50,17 @@
     <div class="library-links"><h2>设定集</h2><button id="open-rules"><svg class="icon" aria-hidden="true"><use href="#i-rules"></use></svg>故事规则<span aria-hidden="true">›</span></button><button id="open-style"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg>写作风格<span aria-hidden="true">›</span></button><button id="open-review_requirements"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审稿要求<span aria-hidden="true">›</span></button></div>
   </aside>
   <div class="writing-desk">
-    <div class="desk-heading"><div><div class="kicker"><i></i><span id="chapter-number">第 1 章</span></div><h1 id="current-chapter">新章节</h1></div>
+    <div class="desk-heading"><div><div class="kicker"><i></i><span id="chapter-number">第 1 章</span></div><div class="chapter-title-row"><h1 id="current-chapter">新章节</h1><button id="open-card-editor" class="card-trigger" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>章节卡<span id="card-trigger-dirty" class="dirty-dot" hidden></span></button></div></div>
     <ol class="steps" aria-label="本章进度"><li id="step-0"><b>1</b>章节卡</li><li id="step-1"><b>2</b>写作</li><li id="step-2"><b>3</b><span id="review-step-label">审稿·改稿</span></li><li id="step-3"><b id="final-step-number">4</b>定稿</li></ol></div>
-    <details id="card-editor" class="card-editor"><summary><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><strong id="card-label">章节卡</strong><span id="card-summary"></span><svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></summary>
-    <div class="card-form">
-        <div class="card-grid">
-          <label>章号<input id="number" type="number" min="1" max="999999999" step="1"></label>
-          <label>标题<input id="title" maxlength="200"></label>
-        </div>
-        <label>本章内容与篇幅<textarea id="goal" maxlength="12000" placeholder="这一章要发生什么，哪些信息可以揭晓？"></textarea></label>
-        <label>行文节奏<textarea id="pacing" maxlength="6000" placeholder="例如：开场略写交代变化，中段放慢呈现行动，结尾收住；哪些场景详写，哪些信息延后，不再重复上一章的争论。"></textarea></label>
-        <div class="card-grid" style="grid-template-columns:1fr 1fr">
-          <label>人物、地点、伏笔标签<input id="tags" maxlength="1000" placeholder="用逗号分隔"></label>
-          <label>必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9"></label>
-        </div>
-
-    <details><summary>章节顺序</summary><label><input type="checkbox" id="insert-chapter">在指定章号插入新章</label><label>移动到章号<input id="move-target" type="number" min="1"></label><div class="actions"><button id="move-chapter">移动本章</button><button id="delete-chapter">删除空章节</button></div></details>
-    <div class="actions"><button id="save-card" class="primary">保存章节卡</button><button id="chat-card">和写手聊这章</button></div></div></details>
     <section class="paper" aria-label="可编辑正文">
       <div class="paper-tools"><strong><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>正文</strong><select id="version" aria-label="稿件版本"></select><span id="word-count">0 字</span><button id="chat-version" title="引用当前版本到写手聊天">引用全文</button></div>
       <div class="page-content">
         <div class="manuscript"><div id="body-marks" aria-hidden="true"></div><textarea id="body" maxlength="80000" aria-label="可编辑正文" placeholder="从这里开始写作……" spellcheck="false"></textarea></div>
       </div>
     </section>
-    <details id="version-tools"><summary>版本对比与清理</summary><label>对比底稿<select id="diff-base"></select></label><div class="actions"><button id="compare" aria-controls="diff-result">显示差异</button><button id="hide-diff" aria-controls="diff-result" disabled>隐藏差异</button></div><div id="diff-result" hidden style="white-space:pre-wrap"></div><div id="clean-list"></div><button id="clean-drafts">清理勾选的版本</button></details>
+    <details id="version-tools"><summary class="section-summary"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>版本对比与清理<svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></summary><label>对比底稿<select id="diff-base"></select></label><div class="actions"><button id="compare" aria-controls="diff-result">显示差异</button><button id="hide-diff" aria-controls="diff-result" disabled>隐藏差异</button></div><div id="diff-result" hidden style="white-space:pre-wrap"></div><div id="clean-list"></div><button id="clean-drafts">清理勾选的版本</button></details>
     <div class="compose-options" id="compose-options"><label><input id="draft-fallback" type="checkbox"> 上一章未定稿时参考其最新草稿</label><label><input id="use-chat" type="checkbox" checked>参考聊天</label><label id="auto-review-option"><input id="auto-review" type="checkbox" checked>生成后自动审稿</label></div>
-    <div class="desk-actions"><button id="write-preview" class="quiet">查看写作参考</button><button id="manual">保存为新版本</button><button id="generate" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg>生成正文</button></div>
+    <div class="desk-actions"><button id="write-preview" class="quiet">查看写作参考</button><button id="manual">保存为新版本</button><button id="generate" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg>生成正文</button></div><p id="write-disabled-reason" class="hint" hidden></p>
   </div>
   <aside class="inspector" id="inspector" aria-label="章节工具">
     <div id="inspector-resize" role="separator" tabindex="0" aria-label="调整右栏宽度" aria-orientation="vertical"
@@ -83,7 +68,7 @@
     <nav class="tabs" id="tool-tabs" aria-label="章节工具"><button id="tab-review" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审稿</button><button id="tab-chat" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>写手</button><button id="tab-ledger" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>台账</button></nav>
     <section id="review-panel" class="tool-panel">
       <div id="review-results"><div class="row"><h2>审稿意见</h2><span id="review-state" class="badge"></span></div>
-      <div id="issues"></div><button id="review"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审查当前版本</button></div>
+      <div id="issues"></div><button id="review"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg>审查当前版本</button><span id="review-disabled-reason" class="hint"></span></div>
       <div class="revision-form" id="revision-form">          <label for="instruction">改稿指令</label>
           <textarea id="instruction" maxlength="10000" placeholder="勾选希望写手处理的问题，也可直接补充要求。"></textarea>
           <label><input id="revision-use-chat" type="checkbox" checked> 本次参考聊天</label>
@@ -107,89 +92,110 @@
           <p class="hint">确认人物知情、事件和伏笔变更。后续章节会引用这里的记录。</p>
           <textarea id="notes" maxlength="16000"></textarea>
           <label><input id="override" type="checkbox"> <span id="override-text">明确接受审稿问题或按手工定稿导入</span></label>
-          <button id="approve" class="primary">确认定稿</button>
+          <button id="approve" class="primary">确认定稿</button><span id="approve-disabled-reason" class="hint"></span>
 </section>
   </aside>
   <nav class="mobile-nav" aria-label="移动工作面板"><button id="tab-library">目录</button><button id="tab-body">正文</button><button id="tab-tools">章节工具</button></nav>
 </div>
 <div class="selection-bar" id="selection-bar" role="toolbar" aria-label="选段操作" hidden><button id="chat-selection">引用到聊天</button><span id="matching-issues"></span><span id="selection-hint" hidden>请先保存正文版本</span></div>
-<div id="settings-page" class="subpage" hidden><div class="subhead"><h1>设置</h1></div>
-  <details class="box" id="ai-settings">
-    <summary>你想让AI帮你做什么</summary>
-    <div class="ai-options">
-      <label><input id="ai-none" type="checkbox">我不需要AI辅助</label>
-      <label><input id="ai-chat" type="checkbox">AI写手聊天</label>
-      <label><input id="ai-write" type="checkbox">AI写手聊天&amp;生成正文</label>
-      <label><input id="ai-review" type="checkbox">AI审稿</label>
-      <label><input id="ai-comment" type="checkbox">AI读者评论定稿</label>
-    </div>
-    <button id="save-ai-features" class="primary">保存 AI 功能</button>
-  </details>
-  <details class="box" id="config">
-    <summary>模型与 API</summary>
-        <p class="hint">可使用国内 API、本机或内网模型。填写服务商的 API 接口地址，获取模型后选择并应用。默认直连。Windows 用户可为每个角色选择记住密钥。</p>
-    <label id="stream-option"><input type="checkbox" id="stream-enable" checked> 生成正文与评论时实时预览（网关不支持时可关闭）</label>
-    <div class="provider-grid" id="profiles"></div>
-  </details>
-  <details class="box" id="font-settings">
-    <summary>字体</summary>
-    <div class="font-fields">
-      <fieldset><legend>正文栏</legend>
-        <label>字体<select id="font-body"></select></label>
-        <label>字号（px）<input id="size-body" type="number" min="10" max="48" step="1" required></label>
-        <label>行间距（倍）<input id="line-body" type="number" min="1" max="4" step="any" required></label>
-      </fieldset>
-      <fieldset><legend>聊天栏</legend>
-        <label>字体<select id="font-chat"></select></label>
-        <label>字号（px）<input id="size-chat" type="number" min="10" max="48" step="1" required></label>
-        <label>行间距（倍）<input id="line-chat" type="number" min="1" max="4" step="any" required></label>
-      </fieldset>
-      <fieldset><legend>定稿评论</legend>
-        <label>字体<select id="font-comment"></select></label>
-        <label>字号（px）<input id="size-comment" type="number" min="10" max="48" step="1" required></label>
-        <label>行间距（倍）<input id="line-comment" type="number" min="1" max="4" step="any" required></label>
-      </fieldset>
-    </div>
-    <button id="save-fonts" class="primary">保存字体</button>
-  </details>
-  <details class="box" id="night-settings">
-    <summary>夜间颜色</summary>
-    <div class="night-options">
-      <label>界面色调<select id="night-palette">
-        <option value="forest">墨绿</option>
-        <option value="charcoal">炭灰</option>
-        <option value="blue">深蓝</option>
-        <option value="coffee">暖咖</option>
-      </select></label>
-      <button id="save-night-palette" class="primary">保存夜间颜色</button>
-    </div>
-  </details>
-  <div class="settings-footer">
-    <p class="hint" id="build-version">2026.12.05.2</p>
-    <div class="actions">
-      <a href="https://github.com/supersupergay/NovelWorkshop" target="_blank" rel="noopener noreferrer">项目 GitHub 主页</a>
-      <a href="https://github.com/supersupergay/NovelWorkshop/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+<div id="settings-page" class="settings-page" hidden>
+  <nav class="settings-nav" aria-label="设置分类"><h2>设置</h2><button id="settings-ai-settings-link" aria-controls="ai-settings"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>AI 功能<svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button><button id="settings-config-link" aria-controls="config"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>模型与 API<svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button><button id="settings-font-settings-link" aria-controls="font-settings"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>字体<svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button><button id="settings-night-settings-link" aria-controls="night-settings"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg>夜间颜色<svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button></nav>
+  <div class="settings-scroll" id="settings-scroll">
+    <div class="settings-content">
+      <section id="ai-settings" aria-label="AI 功能">
+        <div class="panel-title"><span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span><div><h1>你想让AI帮你做什么</h1></div></div>
+        <fieldset class="writer-options"><legend>AI 写手</legend><label class="choice"><input id="ai-none" name="writer-mode" type="radio"><strong>不使用 AI 写手</strong><span>手动撰写与编辑正文。</span></label><label class="choice"><input id="ai-chat" name="writer-mode" type="radio"><strong>只聊天</strong><span>讨论情节、构思场景与试写。</span></label><label class="choice"><input id="ai-write" name="writer-mode" type="radio"><strong>聊天和生成</strong><span>可在写作台生成正文或改稿。</span></label></fieldset>
+        <div class="switch-list"><label class="setting-switch"><span><strong>AI 审稿</strong><small>检查章节正文并定位审稿意见。</small></span><input id="ai-review" type="checkbox" role="switch"></label><label class="setting-switch"><span><strong>AI 读者评论定稿</strong><small>通读所有定稿，并就评论继续讨论。</small></span><input id="ai-comment" type="checkbox" role="switch"></label></div>
+        <div class="settings-save"><button id="save-ai-features" class="primary">保存设置</button></div>
+      </section>
+      <section id="config" aria-label="模型与 API" hidden><div class="panel-title"><span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></span><div><h1>模型与 API</h1></div></div>
+        <label id="stream-option"><input type="checkbox" id="stream-enable" checked> 生成正文与评论时实时预览（网关不支持时可关闭）</label>
+        <div class="provider-grid" id="profiles"></div>
+      </section>
+      <section id="font-settings" aria-label="字体" hidden>
+        <div class="panel-title"><span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg></span><div><h1>字体</h1><p class="hint">分别调整正文、聊天和定稿评论的阅读样式。</p></div></div>
+        <div class="typography-settings">
+          <div>
+            <fieldset><legend>正文栏</legend><div class="font-row">
+              <label>字体<select id="font-body"></select></label>
+              <label>字号（px）<input id="size-body" type="number" min="10" max="48" step="1" required></label>
+              <label>行间距（倍）<input id="line-body" type="number" min="1" max="4" step="0.05" required></label>
+            </div></fieldset>
+            <fieldset><legend>聊天栏</legend><div class="font-row">
+              <label>字体<select id="font-chat"></select></label>
+              <label>字号（px）<input id="size-chat" type="number" min="10" max="48" step="1" required></label>
+              <label>行间距（倍）<input id="line-chat" type="number" min="1" max="4" step="0.05" required></label>
+            </div></fieldset>
+            <fieldset><legend>定稿评论</legend><div class="font-row">
+              <label>字体<select id="font-comment"></select></label>
+              <label>字号（px）<input id="size-comment" type="number" min="10" max="48" step="1" required></label>
+              <label>行间距（倍）<input id="line-comment" type="number" min="1" max="4" step="0.05" required></label>
+            </div></fieldset>
+          </div>
+          <aside class="font-previews" aria-label="字体预览">
+            <div><h3>正文</h3><p class="type-preview" id="font-preview-body">夜色沉下来，远处的灯一盏接一盏亮起。</p></div>
+            <div><h3>聊天</h3><p class="type-preview" id="font-preview-chat">可以先留住这个动作，让读者自己发现线索。</p></div>
+            <div><h3>定稿评论</h3><p class="type-preview" id="font-preview-comment">这个细节在后文再次出现，恰好回应了开篇的疑问。</p></div>
+          </aside>
+        </div>
+        <div class="settings-save"><button id="save-fonts" class="primary">保存设置</button></div>
+      </section>
+      <section id="night-settings" aria-label="夜间颜色" hidden>
+        <div class="panel-title"><span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg></span><div><h1>夜间颜色</h1><p class="hint">选择夜晚模式使用的色调。</p></div></div>
+        <div class="palette-grid"><button id="night-forest" class="palette-choice" aria-pressed="false"><span class="palette-art" data-color="forest" aria-hidden="true"><i></i><i></i><i></i></span><strong>墨绿</strong></button><button id="night-charcoal" class="palette-choice" aria-pressed="false"><span class="palette-art" data-color="charcoal" aria-hidden="true"><i></i><i></i><i></i></span><strong>炭灰</strong></button><button id="night-blue" class="palette-choice" aria-pressed="false"><span class="palette-art" data-color="blue" aria-hidden="true"><i></i><i></i><i></i></span><strong>深蓝</strong></button><button id="night-coffee" class="palette-choice" aria-pressed="false"><span class="palette-art" data-color="coffee" aria-hidden="true"><i></i><i></i><i></i></span><strong>暖咖</strong></button></div>
+        <div class="palette-preview" id="night-preview" data-color="forest"><span><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg>夜间预览</span><p>从这里开始写作。</p></div>
+      </section>
+      <footer class="settings-footer">
+        <p class="hint" id="build-version">2026.12.05.2</p>
+        <div class="actions">
+          <a href="https://github.com/supersupergay/NovelWorkshop" target="_blank" rel="noopener noreferrer">项目 GitHub 主页</a>
+          <a href="https://github.com/supersupergay/NovelWorkshop/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        </div>
+      </footer>
     </div>
   </div>
 </div>
-<div id="commentary-section" class="subpage" hidden><div class="subhead"><h1>定稿评论</h1></div>
-  <div class="letters">
-    <div class="commentary-main">
-      <details class="box persona" id="persona-settings">
-        <summary>评论者人设</summary>
-        <textarea id="commentator-persona" aria-label="评论者人设" maxlength="12000" placeholder="例如：一位直率、重视人物可信度的中年文学编辑，说话自然，指出问题时给出具体例子。"></textarea>
-        <button id="save-commentator-persona">保存评论者人设</button>
-        <p class="hint">新评论使用这里的人设；已有对话延续评论生成时的人设，修改后重新评论生效。</p>
-      </details>
-      <article class="letter"><div class="letter-head"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span id="letter-project"></span></div><div id="commentary-body"></div><div class="letter-sign" id="letter-sign"></div><p class="hint" id="commentary-hint"></p><button id="comment" class="primary">评论现有定稿</button></article>
+<div id="commentary-section" class="commentary-page" hidden>
+  <div class="commentary-reading" id="commentary-reading">
+    <header class="commentary-heading">
+      <h1>定稿评论</h1>
+      <div class="actions">
+        <button id="edit-persona" class="persona-tag" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-feather"></use></svg><span id="persona-label">评论者：文学评论者</span></button>
+        <button id="comment" class="primary" aria-describedby="commentary-hint"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>评论现有定稿</button>
+      </div>
+    </header>
+    <div id="commentary-hint" class="comment-checklist"></div>
+    <div id="commentary-stale-banner" class="stale-banner" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-rules"></use></svg>定稿内容已变化，请重新评论后继续讨论。</div>
+    <section id="commentary-empty" class="commentary-empty">
+      <span class="envelope" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg></span>
+      <h2>等待第一封定稿来信</h2>
+      <p>评论者会通读全部定稿，像编辑来信一样给你整体意见。</p>
+      <button id="comment-empty-button" class="primary" aria-describedby="commentary-hint">评论现有定稿</button>
+    </section>
+    <article class="letter" id="commentary-letter" hidden>
+      <div class="letter-head">
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg></span><div><strong id="letter-project"></strong><p class="hint" id="letter-model"></p></div>
+        <details class="comment-menu" id="comment-menu">
+          <summary aria-label="评论操作">···</summary>
+          <div class="popover"><button id="delete-comment" class="danger">删除当前评论</button></div>
+        </details>
+      </div>
+      <p id="letter-greeting">作者你好，</p>
+      <div id="commentary-body"></div>
+      <footer class="letter-sign"><div id="letter-sign"></div><time id="letter-date" hidden></time></footer>
+    </article>
+  </div>
+  <aside class="discussion" aria-label="与评论者讨论">
+    <h2><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>和评论者讨论</h2>
+    <div class="discussion-log" id="discussion-log">
+      <p class="hint" id="discussion-empty">生成评论后，可以在这里追问或回复。</p>
+      <div id="commentary-discussion"></div>
     </div>
-  <section class="discussion"><h2><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>和评论者讨论</h2><p class="hint" id="discussion-empty">生成评论后，可以在这里追问或回复。</p>
-    <div id="commentary-discussion"></div>
     <div id="commentary-reply-area" hidden>
-      <label>回复评论者<textarea id="comment-reply" maxlength="12000" placeholder="回应评论，解释你的考虑，或追问某条修改建议……"></textarea></label>
-      <div class="actions"><button id="send-comment-reply" class="primary">发送回复</button><button id="delete-comment">删除当前评论</button></div>
+      <label>回复评论者<textarea id="comment-reply" maxlength="12000" placeholder="回应评论，或追问一条建议……"></textarea></label>
+      <div class="actions"><span class="hint" id="reply-reason"></span><button id="send-comment-reply" class="primary">发送回复</button></div>
     </div>
-</section></div>
+  </aside>
 </div>
 </main>
 <details id="stream-panel" hidden><summary>模型输出预览</summary><pre id="stream-text" style="white-space:pre-wrap"></pre><button id="stream-cancel">停止生成</button></details>
@@ -228,6 +234,46 @@
       <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
       <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
     </div>
+</dialog>
+<dialog id="card-editor" class="chapter-dialog" aria-labelledby="card-dialog-heading">
+  <div class="dialog-heading">
+    <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span><div><h2 id="card-dialog-heading">章节卡</h2><p class="hint" id="card-dialog-chapter"></p></div>
+    <button id="close-card-editor" class="icon-button" aria-label="关闭章节卡">×</button>
+  </div>
+  <div class="chapter-dialog-grid">
+    <div class="chapter-copy">
+      <label>本章内容与篇幅<textarea id="goal" maxlength="12000" rows="5" placeholder="这一章要发生什么，哪些信息可以揭晓？"></textarea></label>
+      <label>行文节奏<textarea id="pacing" maxlength="6000" rows="3" placeholder="哪些场景详写，哪些信息延后？"></textarea></label>
+    </div>
+    <div class="chapter-fields">
+      <label id="card-number-field">章号<input id="number" type="number" min="1" max="999999999" step="1"></label>
+      <label>标题<input id="title" maxlength="200"></label>
+      <label>人物、地点、伏笔标签<input id="tags" maxlength="1000" placeholder="输入标签，按逗号分隔"></label>
+      <div id="card-tags" class="tag-list" aria-label="章节标签"></div>
+      <label id="card-refs-field">必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9"></label>
+    </div>
+  </div>
+  <div class="dialog-actions">
+    <button id="chat-card" class="quiet"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>和写手聊这章</button>
+    <div class="actions"><span id="card-save-hint" class="hint"></span><button id="save-card" class="primary">保存章节卡</button></div>
+  </div>
+</dialog>
+<div id="chapter-menu" class="chapter-menu" popover="auto" aria-label="章节顺序">
+  <button id="insert-before">在此之前插入</button>
+  <button id="insert-after">在此之后插入</button>
+  <button id="open-move-chapter">移动到第…章</button>
+  <button id="delete-chapter" class="danger">删除空章</button>
+</div>
+<dialog id="move-chapter-dialog" class="editor-dialog" aria-labelledby="move-title">
+  <div class="row"><h2 id="move-title">移动章节</h2><button id="close-move-chapter">取消</button></div>
+  <label>目标章号<input id="move-target" type="number" min="1" max="999999999" step="1"></label>
+  <button id="move-chapter" class="primary">移动章节</button>
+</dialog>
+<dialog id="persona-settings" class="editor-dialog" aria-labelledby="persona-title">
+  <div class="row"><h2 id="persona-title">评论者人设</h2><button id="close-persona">关闭</button></div>
+  <textarea id="commentator-persona" aria-label="评论者人设" maxlength="12000" placeholder="例如：一位直率、重视人物可信度的中年文学编辑"></textarea>
+  <p class="hint">保存后用于下次生成评论，已有对话沿用生成时的人设。</p>
+  <div class="dialog-actions"><button id="save-commentator-persona" class="primary">保存评论者人设</button></div>
 </dialog>
 <dialog id="personalize-dialog" aria-labelledby="personalize-title"><h2 id="personalize-title">个性化</h2>
 <label for="chat-style">本书的写手聊天风格</label><textarea id="chat-style" maxlength="4000" rows="5" placeholder="例如：先给我结论，再给两个可选方向。"></textarea>

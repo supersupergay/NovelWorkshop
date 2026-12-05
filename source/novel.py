@@ -545,8 +545,9 @@ class Workshop:
             finals = self.commentary_rows(db, include_body=bool(result["commentary"]))
             result["can_comment"] = self.commentary_ready(finals)
             result["commentary_stale"] = bool(result["commentary"] and result["commentary"].get("signature") != self.final_signature(finals))
-            for row in rows:
+            for row, final in zip(rows, finals):
                 entry = dict(row)
+                entry["commentary_ready"] = final["final"] is not None and final["final"] == final["latest"]
                 report = entry.pop("canon_report")
                 entry["stale"] = bool(report and not review_is_current(db, entry["number"], json.loads(report)))
                 result["chapters"].append(entry)
@@ -987,7 +988,7 @@ class Workshop:
             if project in self.streams:
                 self.streams[project].seal()
             if action == "comment":
-                comment = {"body": body, "signature": signature, "model": profile["model"], "persona": persona, "messages": []}
+                comment = {"body": body, "signature": signature, "model": profile["model"], "persona": persona, "messages": [], "created_at": int(time.time())}
             else:
                 comment = {**old_comment, "messages": [*messages, {"role":"user", "content":reply}, {"role":"assistant", "content":body}]}
             with database(self.paths[project]) as db:
