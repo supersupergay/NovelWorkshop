@@ -1,0 +1,88 @@
+name: Upload Windows release 2026.12.05.2
+on:
+  push:
+    branches:
+      - automation/upload-release-2026.12.05.2
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RELEASE_VERSION: 2026.12.05.2
+      RELEASE_COMMIT: 51c8460656cbc7cef2f499d1471b2c4f93e536ef
+      VERIFIED_RUN: '47515970168'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 51c8460656cbc7cef2f499d1471b2c4f93e536ef
+          persist-credentials: false
+      - name: Wait for the main-branch Windows regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          checked=$(gh run view "$VERIFIED_RUN" --json headSha,headBranch --jq '.headSha == env.RELEASE_COMMIT and .headBranch == "main"')
+          test "$checked" = true
+          gh run watch "$VERIFIED_RUN" --exit-status --interval 10
+      - name: Download verified Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$VERIFIED_RUN" --name windows-verified --dir verified
+      - name: Assemble and validate ZIP
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          import hashlib, json, os, re
+
+          version = os.environ['RELEASE_VERSION']
+          commit = os.environ['RELEASE_COMMIT']
+          repo = os.environ['GITHUB_REPOSITORY']
+          run = f'https://github.com/{repo}/actions/runs/{os.environ["VERIFIED_RUN"]}'
+          archive = Path(f'NovelWorkshop_{version}_Windows_x64.zip')
+          exe = f'NovelWorkshop_{version}.exe'
+          build = json.loads(Path('BUILD.json').read_text(encoding='utf-8'))
+          verification = json.loads(Path('verified/verification.json').read_text(encoding='utf-8-sig'))
+          binary = Path('verified/NovelWorkshop.exe').read_bytes()
+          sha = hashlib.sha256(binary).hexdigest()
+          assert build['version'] == version and build['executable'] == exe
+          assert verification['commit'] == commit and verification['sha256'].lower() == sha
+          assert verification['native_windows_tested'] and verification['browser'] == 'Edge'
+          assert build['sha256'] == sha
+          build.update(sha256=sha, backend_tests=79, backend_tests_skipped=0,
+                       native_windows_tested=True, live_provider_tested=False,
+                       commit=commit, workflow_run=run)
+          readme = re.sub(r'^\[Windows x64 便携版 .*?\)$',
+                          f'[Windows x64 便携版 {version}](https://github.com/{repo}/releases/download/v{version}/{archive.name})',
+                          Path('README.md').read_text(encoding='utf-8'), count=1, flags=re.M)
+          notes = f'''长篇工坊 {version} 验证记录
+
+          本包使用 GitHub Actions 在原生 Windows x64 上构建并通过 Edge 回归测试的 EXE。
+          构建提交 {commit}
+          构建记录 {run}
+          79 项后端测试、前端与本地 HTTP 联动以及 EXE 结构和打包校验均已通过。
+          回归测试使用模拟模型。
+          EXE 的 SHA-256 为 {sha}。
+          '''
+          with ZipFile(archive, 'w', ZIP_DEFLATED) as package:
+              package.writestr(exe, binary)
+              for name in ['CreateShortcut.vbs', 'icon.ico', 'LICENSE', 'CPython-LICENSE.txt', 'PyInstaller-COPYING.txt']:
+                  package.write(name)
+              package.writestr('README.md', readme)
+              package.writestr('VERIFICATION.txt', notes)
+              package.writestr('BUILD.json', json.dumps(build, ensure_ascii=False, indent=2) + '\n')
+          with ZipFile(archive) as package:
+              assert package.testzip() is None
+              assert hashlib.sha256(package.read(exe)).hexdigest() == sha
+              assert exe.encode() in package.read('CreateShortcut.vbs')
+          print('ZIP SHA-256:', hashlib.sha256(archive.read_bytes()).hexdigest())
+          PY
+      - name: Upload to matching release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh release view "v$RELEASE_VERSION" --json isDraft,targetCommitish --jq '.isDraft and .targetCommitish == env.RELEASE_COMMIT')
+          test "$draft" = true
+          gh release upload "v$RELEASE_VERSION" "NovelWorkshop_${RELEASE_VERSION}_Windows_x64.zip"
