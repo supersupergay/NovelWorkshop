@@ -15,7 +15,7 @@ jobs:
       RELEASE_COMMIT: a5ccfc7ade543cea5e62d0e07821610fd338f28b
       VERIFIED_RUN: '47406925860'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: a5ccfc7ade543cea5e62d0e07821610fd338f28b
           persist-credentials: false
