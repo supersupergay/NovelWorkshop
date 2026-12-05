@@ -128,8 +128,10 @@ def validate_workspace(value, chapters, drafts, conversation=None):
                 writer_chat.get_turn(conversation, ref["turn"])
                 if ref["side"] not in ("question", "reply"):
                     raise ValueError("invalid pending message")
-    if not isinstance(value, dict) or set(value) - {"chat_composer","next_plan"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
+    if not isinstance(value, dict) or set(value) - {"chat_composer","next_plan","insert_chapter"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
         raise ValueError("invalid workspace")
+    if "insert_chapter" in value and (type(value["insert_chapter"]) is not bool or value["active"] is not None):
+        raise ValueError("invalid chapter insertion")
     if value["active"] is not None and value["active"] not in chapters:
         raise ValueError("unknown workspace chapter")
     if value["version"] is not None and (value["version"] not in drafts or drafts[value["version"]]["chapter"] != value["active"]):
@@ -165,12 +167,14 @@ def validate_project(value):
             raise ValueError("invalid auto review")
         comment = value.get("commentary")
         if comment is not None:
-            if not isinstance(comment, dict) or set(comment) - {"body", "signature", "model", "persona", "messages"}:
+            if not isinstance(comment, dict) or set(comment) - {"body", "signature", "model", "persona", "messages", "created_at"}:
                 raise ValueError("invalid commentary")
             text(comment["body"], 80000)
             text(comment["signature"], 64)
             text(comment["model"], 240)
             text(comment.get("persona", ""), 12000)
+            if "created_at" in comment and (type(comment["created_at"]) is not int or not 0 <= comment["created_at"] <= 253402300799):
+                raise ValueError("invalid commentary timestamp")
             messages = comment.get("messages", [])
             if not isinstance(messages, list) or len(messages) > 200 or len(messages) % 2:
                 raise ValueError("invalid discussion")

@@ -54,6 +54,7 @@ $("chat-selection").onmousedown = event => event.preventDefault();
 $("chat-selection").onclick = () => currentRef("selection");
 $("chat-card").onclick = () => {
   if (cardChanged()) { status("请先保存章节卡再引用。", true); return; }
+  if ($("card-editor").open) $("card-editor").close();
   addRef({kind:"card", chapter:active});
 };
 function option(value, title) {

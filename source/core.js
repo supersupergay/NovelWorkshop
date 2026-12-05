@@ -68,15 +68,14 @@ function paintToolPanels() {
 }
 function showPage(page) {
   if (page === "commentary" && !aiFeatures().comment) page = "desk";
-  if (page === "commentary" && $("commentary-section").hidden) $("persona-settings").open = false;
   $("workspace").hidden = page !== "desk";
+  if (page !== "settings" && !$("settings-page").hidden) concealKeys();
   $("settings-page").hidden = page !== "settings";
   $("commentary-section").hidden = page !== "commentary";
   $("selection-bar").hidden = true;
   $("home-link").setAttribute("aria-current", page === "desk" ? "page" : "false");
   $("open-commentary").setAttribute("aria-current", page === "commentary" ? "page" : "false");
   $("settings-link").setAttribute("aria-current", page === "settings" ? "page" : "false");
-
 }
 function switchPanel(panel) {
   showPage("desk");
@@ -90,16 +89,27 @@ function switchPanel(panel) {
 for (const panel of ["chat","body","review","ledger","library","tools"]) $("tab-" + panel).onclick = () => switchPanel(panel);
 $("to-ledger").onclick = () => switchPanel("ledger");
 $("home-link").onclick = () => switchPanel("body");
-function openSettings() {
-  $("ai-settings").open = false;
-  $("config").open = false;
-  $("font-settings").open = false;
-  $("night-settings").open = false;
-  showPage("settings");
-  $("settings-page").scrollTop = 0;
+const settingsSections = ["ai-settings","config","font-settings","night-settings"];
+function selectSettings(section) {
+  if (section !== "config") concealKeys();
+  for (const id of settingsSections) {
+    $(id).hidden = id !== section;
+    $("settings-" + id + "-link").setAttribute("aria-current", id === section ? "page" : "false");
+  }
+  $("settings-scroll").scrollTop = 0;
 }
+function concealKeys() {
+  for (const role of Object.keys(roles)) {
+    if ($(role + "-key")) setKeyVisibility(role, false);
+  }
+}
+function openSettings(section = "ai-settings") {
+  showPage("settings");
+  selectSettings(section);
+}
+for (const section of settingsSections) $("settings-" + section + "-link").onclick = () => selectSettings(section);
 function displayed(number) { return state.chapters?.find(c => c.number === Number(number))?.position ?? number; }
-$("settings-link").onclick = openSettings;
+$("settings-link").onclick = () => openSettings();
 $("open-commentary").onclick = () => showPage("commentary");
 function openEditor(id, field) {
   $(id).showModal();
@@ -114,7 +124,9 @@ for (const key of ["rules","style","review_requirements"]) {
 }
 function returnToDesk() {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  for (const menu of document.querySelectorAll(".export-menu[open],.chat-menu[open]")) menu.open = false;
+  for (const menu of document.querySelectorAll(".export-menu[open],.chat-menu[open],.comment-menu[open]")) menu.open = false;
+  const chapterMenu = $("chapter-menu");
+  if (chapterMenu.matches?.(":popover-open")) chapterMenu.hidePopover();
   switchPanel("body");
 }
 // Keep one same-document entry above the desk, including after reload.
@@ -142,9 +154,6 @@ function paintNavigation(chapter) {
   const number = chapter ? displayed(chapter.number) : (displayed(state.chapters.at(-1)?.number) ?? 0) + 1;
   $("chapter-number").textContent = "第 " + number + " 章";
   $("current-chapter").textContent = chapter?.title || "新章节";
-  $("card-editor").open = false;
-  $("card-label").textContent = chapter ? "章节卡" : "填写章节卡";
-  $("card-summary").textContent = chapter?.goal || (chapter ? "查看或编辑章节信息" : "填写本章标题、内容与节奏");
   $("chapter-search").value = "";
   $("chapter-count").textContent = state.chapters.length;
   paintChapterProgress(chapter);
@@ -174,7 +183,7 @@ function navigateChapter(number) {
 }
 $("chapter-search").oninput = () => {
   const query = $("chapter-search").value.trim().toLowerCase();
-  for (const button of $("chapters").children) button.hidden = !button.textContent.toLowerCase().includes(query) && !button.title?.toLowerCase().includes(query);
+  for (const row of $("chapters").children) row.hidden = Boolean(row.title) && !row.title.toLowerCase().includes(query);
 };
 
 const inspector = $("inspector");

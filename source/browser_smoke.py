@@ -91,6 +91,12 @@ def main():
             page.goto(url)
             expect(page.locator("#status")).to_contain_text(re.compile("打开章节卡|写作台已就绪"))
             return page
+        def open_writer_profile(page):
+            page.locator("#settings-link").click()
+            page.locator("#settings-config-link").click()
+            if not page.locator("#writer-provider").is_visible():
+                page.locator("#writer-profile-editor > summary").click()
+
         with server(command, root) as url:
             page = open_page(url)
             page.locator("#project-link").first.click()
@@ -98,10 +104,30 @@ def main():
             page.locator("#project-name").fill("回归小说")
             page.locator("#create-project").click()
             expect(page.locator("#project-tag")).to_have_text("回归小说")
-            page.locator("#card-editor summary").first.click()
+            paper_before = page.locator(".paper").bounding_box()
+            page.locator("#open-card-editor").click()
+            expect(page.locator("#card-editor")).to_be_visible()
+            assert page.locator(".paper").bounding_box() == paper_before
+            page.locator("#tags").fill("地点，人物")
+            expect(page.locator("#card-tags .tag-chip")).to_have_count(2)
             page.locator("#title").fill("第1章 缘起")
             page.locator("#save-card").click()
             expect(page.locator("#status")).to_contain_text("章节卡已保存")
+            expect(page.locator("#card-editor")).to_be_hidden()
+            page.locator("#open-card-editor").click()
+            expect(page.locator("#card-number-field")).to_be_hidden()
+            page.locator("#close-card-editor").click()
+            page.locator("#chapters .chapter-more").first.click()
+            page.locator("#insert-after").click()
+            expect(page.locator("#number")).to_have_value("2")
+            page.locator("#title").fill("从目录插入的空章")
+            page.locator("#save-card").click()
+            expect(page.locator("#chapter-count")).to_have_text("2")
+            page.locator("#chapters .chapter-more").last.click()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#delete-chapter").click()
+            expect(page.locator("#chapter-count")).to_have_text("1")
+            page.locator("#chapters .chapter").first.click()
             page.locator("#body").fill("纸上有一行字。")
             page.locator("#body").press("Control+s")
             expect(page.locator("#status")).to_contain_text("正文已保存为新版本")
@@ -114,15 +140,19 @@ def main():
                 expect(page.locator("#body")).to_have_value("离开写作台前的临时编辑")
             page.locator("#open-commentary").click()
             expect(page.locator("#commentator-persona")).to_be_hidden()
-            page.locator("#persona-settings summary").click()
-            expect(page.locator("#commentator-persona")).to_be_visible()
-            persona = page.locator(".persona")
-            letter = page.locator(".letter")
-            assert persona.bounding_box()["y"] == page.locator(".discussion").bounding_box()["y"]
+            expect(page.locator("#commentary-empty")).to_be_visible()
+            expect(page.locator("#comment")).to_be_disabled()
+            expect(page.locator("#commentary-hint")).to_contain_text("第 1 章尚未定稿")
+            page.get_by_role("button", name="评论模型未配置").click()
+            expect(page.locator("#config")).to_be_visible()
+            expect(page.locator("#commentator-provider")).to_be_focused()
+            page.locator("#open-commentary").click()
+            page.locator("#edit-persona").click()
+            expect(page.locator("#persona-settings")).to_be_visible()
             for width in (1440, 390):
                 page.set_viewport_size({"width":width, "height":1000})
-                assert persona.bounding_box()["width"] == letter.bounding_box()["width"]
-                expect(page.locator("#commentator-persona")).to_have_css("height", "58px")
+                expect(page.locator("#commentator-persona")).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.set_viewport_size({"width":1440, "height":1000})
             page.keyboard.press("Alt+ArrowLeft")
             expect(page.locator("#workspace")).to_be_visible()
@@ -130,17 +160,18 @@ def main():
             expect(page.locator("#body")).to_have_value("离开写作台前的临时编辑")
             page.locator("#body").fill("纸上有一行字。")
             page.locator("#settings-link").click()
-            expect(page.locator("#settings-page details[open]")).to_have_count(0)
-            page.locator("#font-settings summary").click()
+            expect(page.locator("#ai-settings")).to_be_visible()
+            page.locator("#settings-font-settings-link").click()
             for area, family, size, line in (("body","kai",22,2.5), ("chat","mono",16,1.75), ("comment","fang",20,1.25)):
                 page.locator("#font-" + area).select_option(family)
                 page.locator("#size-" + area).fill(str(size))
                 page.locator("#line-" + area).fill(str(line))
+            expect(page.locator("#font-preview-body")).to_have_css("line-height", "55px")
             page.locator("#save-fonts").click()
             expect(page.locator("#status")).to_have_text("字体设置已保存")
-            page.locator("#night-settings summary").click()
-            page.locator("#night-palette").select_option("blue")
-            page.locator("#save-night-palette").click()
+            page.locator("#settings-night-settings-link").click()
+            page.locator("#night-blue").click()
+            expect(page.locator("#night-preview")).to_have_attribute("data-color", "blue")
             expect(page.locator("#status")).to_have_text("夜间颜色已保存")
             page.locator("#theme-toggle").click()
             expect(page.locator("body")).to_have_css("background-color", "rgb(22, 30, 44)")
@@ -161,13 +192,13 @@ def main():
             handle.press("ArrowRight")
             assert page.locator("#inspector").bounding_box()["width"] == width+70
             page.locator("#settings-link").click()
-            expect(page.locator("#settings-page details[open]")).to_have_count(0)
+            expect(page.locator("#ai-settings")).to_be_visible()
             page.go_back()
             if page.locator("#tab-chat").is_visible():
                 page.locator("#tab-chat").click()
             def open_ai_settings():
                 page.locator("#settings-link").click()
-                page.locator("#ai-settings summary").click()
+                expect(page.locator("#ai-settings")).to_be_visible()
 
             def save_ai_settings():
                 page.locator("#save-ai-features").click()
@@ -175,8 +206,12 @@ def main():
 
             open_ai_settings()
             page.locator("#ai-none").check()
+            page.locator("#ai-review").uncheck()
+            page.locator("#ai-comment").uncheck()
             save_ai_settings()
-            expect(page.locator("#config")).to_be_hidden()
+            page.locator("#settings-config-link").click()
+            expect(page.locator("#writer-profile-off")).to_be_visible()
+            expect(page.locator("#writer-profile-editor")).to_be_hidden()
             page.locator("#home-link").click()
             for control in ("tab-review", "tab-chat", "open-commentary", "generate", "compose-options"):
                 expect(page.locator("#" + control)).to_be_hidden()
@@ -204,7 +239,7 @@ def main():
             expect(page.locator("#generate")).to_be_visible()
 
             open_ai_settings()
-            page.locator("#ai-write").uncheck()
+            page.locator("#ai-none").check()
             page.locator("#ai-review").check()
             save_ai_settings()
             page.locator("#home-link").click()
@@ -234,8 +269,12 @@ def main():
             other.locator("#project-select").select_option(project)
             expect(other.locator("#body")).to_have_value("纸上有一行字。")
             other.locator("#body").fill("另一页的未保存修改")
-            await_move = """async () => {await action("move-chapter", {number:active, target:3, confirmed:true}); await load(active);}"""
-            page.evaluate(await_move)
+            page.locator("#chapters .chapter-more").first.click()
+            page.locator("#open-move-chapter").click()
+            page.locator("#move-target").fill("3")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#move-chapter").click()
+            expect(page.locator("#move-chapter-dialog")).to_be_hidden()
             expect(page.locator("#number")).to_have_value("3")
             expect(other.locator("#number")).to_have_value("1")
             for tab in (page, other):
@@ -244,8 +283,15 @@ def main():
             assert {s["workspace"]["body"] for s in snapshots} == {"纸上有一行字。","另一页的未保存修改"}
             assert all(s["workspace"]["number"] == "3" for s in snapshots)
             other.close()
-            page.locator("#settings-link").click()
-            page.locator("#config > summary").click()
+            open_writer_profile(page)
+            expect(page.locator("#writer-connection")).to_have_text("未配置")
+            expect(page.locator("#writer-base")).to_be_hidden()
+            page.locator("#writer-key").fill("visual-toggle-test")
+            page.locator("#writer-toggle-key").click()
+            expect(page.locator("#writer-key")).to_have_attribute("type", "text")
+            page.locator("#settings-font-settings-link").click()
+            page.locator("#settings-config-link").click()
+            expect(page.locator("#writer-key")).to_have_attribute("type", "password")
             page.locator("#writer-provider").select_option("custom_endpoint")
             with paused_model() as model_url:
                 page.locator("#writer-base").fill(model_url)
@@ -266,11 +312,12 @@ def main():
                 expect(composer).to_have_value("等待生成时的想法")
                 expect(page.locator("#next-title")).to_have_value("下一章构想")
             if os.name == "nt":
-                page.locator("#settings-link").click()
-                page.locator("#config > summary").click()
+                open_writer_profile(page)
                 page.locator("#writer-provider").select_option("deepseek")
                 page.locator("#writer-model").fill("smoke-test")
                 page.locator("#writer-key").fill("synthetic-ui-credential")
+                if not page.locator("#writer-remember").is_visible():
+                    page.locator("#writer-advanced > summary").click()
                 page.locator("#writer-remember").check()
                 page.locator("#writer-save").click()
                 expect(page.locator("#writer-key-state")).to_contain_text("密钥已配置")
@@ -296,9 +343,9 @@ def main():
             page.locator("#project-select").select_option(project)
             expect(page.locator("#body")).to_have_value("纸上有一行字。")
             if os.name == "nt":
-                page.locator("#settings-link").click()
-                page.locator("#config > summary").click()
+                open_writer_profile(page)
                 expect(page.locator("#writer-key-state")).to_contain_text("密钥已配置")
+                page.locator("#writer-advanced > summary").click()
                 page.locator("#writer-clear").click()
                 expect(page.locator("#writer-key-state")).to_contain_text("尚未配置密钥")
             assert not errors, errors
@@ -306,6 +353,7 @@ def main():
         if os.name == "nt":
             with server(command, root) as url:
                 page = open_page(url)
+                open_writer_profile(page)
                 expect(page.locator("#writer-key-state")).to_contain_text("尚未配置密钥")
                 page.close()
         browser.close()
