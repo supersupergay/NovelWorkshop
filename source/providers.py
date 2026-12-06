@@ -52,7 +52,7 @@ PROVIDERS = {
     "custom_responses": Provider("自定义 · OpenAI Responses", "", "responses"),
     "custom_messages": Provider("自定义 · Anthropic Messages", "", "messages"),
 }
-ROLE_NAMES = {"writer": "写手", "reviewer": "审稿", "commentator": "定稿评论"}
+ROLE_NAMES = {"writer": "创作助手", "reviewer": "审稿", "commentator": "定稿评论"}
 SUFFIXES = {"chat": "/chat/completions", "responses": "/responses", "messages": "/messages"}
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 

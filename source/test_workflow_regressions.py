@@ -12,6 +12,7 @@ import urllib.request
 from unittest.mock import patch
 
 import novel
+from test_support import enable_ai
 import providers
 from exports import chapter_heading, export_document
 
@@ -39,6 +40,7 @@ class Workflows(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.app = novel.Workshop(self.root)
+        enable_ai(self.app)
 
     def act(self, action, **kwargs):
         return self.app.action("main", action, kwargs)
@@ -85,9 +87,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(state["draft"]["parent"], child)
         diff = self.act("compare", number=second, base=child, version=revision)
         self.assertEqual("".join(t for k,t in diff["changes"] if k!="delete"), "新章。续。")
-        self.assertEqual(self.app.state("main",first)["versions"][0]["cleanup_reason"], "写作依据引用")
-        with self.assertRaises(novel.AppError):
-            self.act("clean-drafts",number=first,versions=[prior],confirmed=True)
+        self.act("clean-drafts",number=first,versions=[prior],confirmed=True)
+        self.assertEqual(self.app.state("main",first)["versions"], [])
+        self.assertEqual(self.app.state("main",second,child)["draft"]["writing_basis"]["versions"], {str(first):prior})
         self.act("delete-chapter",number=inserted,confirmed=True)
         self.act("clean-drafts",number=second,versions=[revision],confirmed=True)
         self.assertEqual(self.app.state("main",second)["draft"]["id"], child)
@@ -108,9 +110,9 @@ class Workflows(unittest.TestCase):
         imported = self.act("import-project", content=self.app.backup("main"))["project"]
         state = self.app.state(imported, 1)
         self.assertEqual([(v["id"],v["parent"]) for v in state["versions"]], [(last,first),(first,None)])
-        self.assertEqual(state["versions"][1]["cleanup_reason"], "已定稿")
+        self.assertTrue(state["versions"][1]["approved"])
 
-    def test_superseded_final_cleanup_still_checks_canon_and_references(self):
+    def test_cleanup_final_falls_back_to_remaining_final_and_can_delete_all(self):
         self.card(1)
         old = self.act("manual", number=1, body="旧正文")["version"]
         self.act("approve", number=1, version=old, override=True, notes="旧台账")
@@ -119,19 +121,20 @@ class Workflows(unittest.TestCase):
             child = self.act("generate", number=2)["version"]
         new = self.act("manual", number=1, version=old, body="新正文")["version"]
         self.act("approve", number=1, version=new, override=True, notes="新台账")
-        versions = self.app.state("main",1)["versions"]
-        self.assertEqual(versions[1]["cleanup_reason"], "写作依据引用")
-        with self.assertRaises(novel.AppError):
-            self.act("clean-drafts", number=1, versions=[old], confirmed=True)
-        self.act("clean-drafts", number=2, versions=[child], confirmed=True)
-        self.assertEqual(self.app.state("main",1)["versions"][1]["cleanup_reason"], "")
-        with self.assertRaises(novel.AppError):
+        with self.assertRaisesRegex(novel.AppError, "已定稿"):
             self.act("clean-drafts", number=1, versions=[old,new], confirmed=True)
-        self.act("clean-drafts", number=1, versions=[old], confirmed=True)
+        self.act("clean-drafts", number=1, versions=[new], confirmed=True, confirmed_final=True)
         state = self.app.state("main",1)
-        self.assertEqual([(v["id"], v["parent"]) for v in state["versions"]], [(new,None)])
-        self.assertEqual(state["chapters"][0]["canon"], new)
-        self.assertEqual(state["draft"]["notes"], "新台账")
+        self.assertEqual(state["chapters"][0]["canon"], old)
+        self.assertEqual(state["draft"]["notes"], "旧台账")
+        self.act("clean-drafts", number=1, versions=[old], confirmed=True, confirmed_final=True)
+        state = self.app.state("main",1)
+        self.assertIsNone(state["chapters"][0]["canon"])
+        self.assertEqual(state["versions"], [])
+        self.act("import-project", content=self.app.backup("main"))
+        self.assertEqual(self.app.state("main",2)["draft"]["id"], child)
+        saved = self.act("manual", number=1, body="重新写作")["version"]
+        self.assertGreater(saved, new)
 
     def test_review_uses_role_limit_and_version_fallback(self):
         self.card(1)
@@ -239,7 +242,7 @@ class Workflows(unittest.TestCase):
 
         token = "local-test-token"
         self.card(1)
-        other = self.act("new-project",name="另一书")["project"]
+        other = self.act("new-project",name="另一书",directory=str(self.root / "新书目录"))["project"]
         with serving(MockModel) as upstream, serving(novel.handler(self.app,token)) as origin:
             def post(name, project, body, stream=False):
                 request = urllib.request.Request(f"{origin}/{token}/action/{name}?project={project}",

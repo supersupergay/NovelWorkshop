@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import novel
+from test_support import enable_ai
 import providers
 import projects
 from test_workshop import review_fixture
@@ -19,6 +20,7 @@ class RevisionFeatureTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
         self.app = novel.Workshop(self.path)
+        enable_ai(self.app)
 
     def action(self, name, **data):
         return self.app.action('main', name, data)
@@ -39,7 +41,7 @@ class RevisionFeatureTests(unittest.TestCase):
         self.assertTrue(self.app.state('main')['auto_review'])
         self.action('auto-review', enabled=False)
         self.assertFalse(novel.Workshop(self.path).state('main')['auto_review'])
-        other = self.app.action('main','new-project',{'name':'独立项目'})['project']
+        other = self.app.action('main','new-project',{'name':'独立项目', 'directory':str(self.path / '独立项目目录')})['project']
         self.assertTrue(self.app.state(other)['auto_review'])
         exported = self.app.backup('main')
         self.assertIs(exported['auto_review'],False)
@@ -150,9 +152,7 @@ class RevisionFeatureTests(unittest.TestCase):
         self.action("ai-features", features={"writer":"none", "review":False, "comment":True})
         newest = self.action("manual", number=1, body="更晚的手工定稿。")["version"]
         self.assertFalse(self.app.state("main")["can_comment"])
-        with self.assertRaisesRegex(novel.AppError, "确认按手工定稿"):
-            self.action("approve", number=1, version=newest)
-        self.action("approve", number=1, version=newest, override=True)
+        self.action("approve", number=1, version=newest)
         self.action("approve", number=1, version=old, override=True, notes="不应送给评论者的台账")
         self.assertEqual(self.app.state("main")["chapters"][0]["canon"], old)
         self.assertTrue(self.app.state("main")["can_comment"])

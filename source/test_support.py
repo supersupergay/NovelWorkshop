@@ -6,7 +6,7 @@ DEMO_FIXED = "“你把钥匙藏起来，是为了替梁叔隐瞒证据？”沈
 def write_body(demo, settings, context, base=None, instruction=""):
     if demo:
         if context["card"]["number"] != 2:
-            raise AppError("内置写手只生成示例第 2 章。可在其他章节手动存稿。")
+            raise AppError("内置创作助手只生成示例第 2 章。可在其他章节手动存稿。")
         return ("楼道灯亮了。沈岚没有进去。\n\n" +
                 (DEMO_FIXED if base else DEMO_WRONG) +
                 "\n\n周砚把抽屉合上。灯灭之前，两人都没再开口。")
@@ -60,7 +60,15 @@ def review_body(demo, settings, context, body):
 
 
 
+TEST_AI_FEATURES = {"writer": "write", "review": True, "comment": True}
+
+
+def enable_ai(app):
+    app.action("main", "ai-features", {"features": TEST_AI_FEATURES})
+
+
 def seed_fixture(app):
+    enable_ai(app)
     identifier = app.projects.create('测试项目')
     with database(app.projects.catalog) as db:
         db.execute("UPDATE projects SET id='fixture' WHERE id=?", (identifier,))

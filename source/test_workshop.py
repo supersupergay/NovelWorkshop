@@ -215,7 +215,7 @@ class WorkshopTests(unittest.TestCase):
             def do_GET(self):
                 calls.append((self.path, dict(self.headers)))
                 if self.path.endswith("/models"):
-                    payload = {"data":[{"id":"local-author", "display_name":"本地写手"}]}
+                    payload = {"data":[{"id":"local-author", "display_name":"本地创作助手"}]}
                     data = json.dumps(payload).encode()
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(data)))
@@ -233,7 +233,7 @@ class WorkshopTests(unittest.TestCase):
                                      "HTTPS_PROXY":"http://127.0.0.1:1", "NO_PROXY":""}):
             result = self.action("list-models", role="writer", provider="custom_chat",
                                  base=base, key="", model="")
-        self.assertEqual(result["models"], [{"id":"local-author", "name":"本地写手"}])
+        self.assertEqual(result["models"], [{"id":"local-author", "name":"本地创作助手"}])
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], "/v1/models")
         self.assertNotIn("Authorization", calls[0][1])
@@ -304,7 +304,7 @@ class WorkshopTests(unittest.TestCase):
 
     def test_deepseek_only_endpoint_and_no_fallback(self):
         self.action("settings", role="writer", provider="deepseek", model="test-model",
-                    base="https://api.deepseek.com/v1", key="fake-deepseek-test-key")
+                    base="https://api.deepseek.com/v1", key="fake-deepseek-test-key", proxy=False)
         profile = self.app.settings["writer"]
         seen = []
         class Response:
@@ -366,7 +366,7 @@ class WorkshopTests(unittest.TestCase):
         with patch.object(novel, "call_model", side_effect=copy.deepcopy(responses)) as call:
             self.write_and_review("revise", project="main", number=1, version=generated["version"], instruction="重写开头")
             self.assertEqual(call.call_args_list[0].args[3]["context"]["writing_style"], "舒缓的长句。")
-        other = self.action("new-project", name="另一本")["project"]
+        other = self.action("new-project", name="另一本", directory=str(self.path / "新书目录"))["project"]
         self.assertEqual(self.app.state(other)["style"], "")
         self.assertEqual(novel.Workshop(self.path).state("main")["style"], "舒缓的长句。")
 
@@ -415,9 +415,9 @@ class WorkshopTests(unittest.TestCase):
             self.assertNotIn("main", reopened.paths)
             self.assertEqual(reopened.settings["writer"]["model"], "old-model")
             with self.assertRaises(novel.AppError):
-                reopened.action("", "new-project", {"name":"../../新小说"})
-            new = reopened.action("", "new-project", {"name":"新小说"})["project"]
-            self.assertEqual(reopened.paths[new].parent, directory)
+                reopened.action("", "new-project", {"name":"../../新小说", "directory":str(directory / "新书目录")})
+            new = reopened.action("", "new-project", {"name":"新小说", "directory":str(directory / "新书目录")})["project"]
+            self.assertEqual(reopened.paths[new].parent, directory / "新书目录")
 
     def test_malformed_project_never_changes_existing_data(self):
         original = self.app.backup("fixture")

@@ -23,7 +23,7 @@ function buildProfiles() {
                 <button id="${role}-fetch">获取模型列表</button></div>
               <label>API 地址（自定义项填写完整请求地址）<input id="${role}-base" type="url" spellcheck="false" autocomplete="off"></label>
               <label id="${role}-protocol-label" hidden>完整地址的接口协议<select id="${role}-protocol"><option value="chat">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="messages">Anthropic Messages</option></select></label>
-              ${role === "writer" ? '<label>预计输入额度（字符）<input id="writer-limit" type="number" min="1024" max="1000000"></label>' : role === "reviewer" ? '<label>预计输入额度（字符）<input id="reviewer-limit" type="number" min="1024" max="1000000" placeholder="留空沿用写手额度"></label>' : ""}
+              ${role === "writer" ? '<label>预计输入额度（字符）<input id="writer-limit" type="number" min="1024" max="1000000"></label>' : role === "reviewer" ? '<label>预计输入额度（字符）<input id="reviewer-limit" type="number" min="1024" max="1000000" placeholder="留空沿用创作助手额度"></label>' : ""}
               <label>最大输出 token<input type="number" min="1" id="${role}-max_tokens" placeholder="接口默认值"></label>
               <label>温度<input type="number" min="0" max="2" step="0.1" id="${role}-temperature" placeholder="接口默认值"></label>
               <label><input type="checkbox" id="${role}-proxy">允许系统代理访问公网 API</label>
@@ -61,7 +61,6 @@ function buildProfiles() {
       $(role + "-base").value = preset.base;
       $(role + "-model").value = preset.model;
       for (const field of ["temperature","max_tokens"]) $(role + "-" + field).value = "";
-      $(role + "-remember").checked = false;
       $(role + "-key").value = "";
       setKeyVisibility(role, false);
       if ($(role + "-provider").value === "custom_endpoint") $(role + "-advanced").open = true;
@@ -160,7 +159,7 @@ function paintProfileSummary(role, profile) {
 function connectionStatus(role, message) {
   const badge = $(role + "-connection");
   badge.textContent = message;
-  badge.className = "badge" + (message === "测试失败" ? " warn" : message === "未配置" ? " neutral" : "");
+  badge.className = "badge" + (message === "测试失败" ? " warn" : message === "已连接" ? " ok" : " neutral");
 }
 function paintProfile(role, profile) {
   if (role === "reviewer") $("reviewer-limit").value = profile.input_limit ?? "";
@@ -168,7 +167,7 @@ function paintProfile(role, profile) {
   if (role === "writer") {
     profile.input_limit ??= 52000;
     $("writer-limit").value = profile.input_limit;
-    $("chat-model").textContent = profile.model || "尚未配置写手";
+    $("chat-model").textContent = profile.model || "尚未配置创作助手";
   }
   for (const field of ["temperature","max_tokens"]) $(role + "-" + field).value = profile[field] ?? "";
   for (const field of ["remember","proxy"]) $(role + "-" + field).checked = Boolean(profile[field]);

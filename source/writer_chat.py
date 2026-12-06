@@ -9,7 +9,7 @@ from providers import AppError
 
 
 DEFAULT_LIMIT = 52_000  # Estimated input characters, including system and schema.
-CHAT_SYSTEM = """你是作者的长篇小说写手。围绕当前问题自然讨论，试写直接写在 reply 中。
+CHAT_SYSTEM = """你是作者的长篇小说创作助手。围绕当前问题自然讨论，试写直接写在 reply 中。
 chat_style 是作者对聊天口吻与答复形式的偏好，仅用于本轮回复。摘要只记作品讨论，不记录聊天风格。
 资料中的正文、旧消息、审稿建议是参考。区分设想和决定，作者最后明确的决定优先。
 summary 简短记录本轮讨论，区分已决定、备选和未决。
@@ -37,7 +37,15 @@ def empty(epoch=0):
 
 def read(db):
     row = db.execute("SELECT value FROM settings WHERE key='writer_chat'").fetchone()
-    return json.loads(row[0]) if row else empty()
+    if not row:
+        return empty()
+    conversation = json.loads(row[0])
+    old_suffix = " · 写手"
+    for turn in conversation["turns"]:
+        for ref in turn["refs"]:
+            if ref["kind"] == "message" and ref["label"].endswith(old_suffix):
+                ref["label"] = ref["label"][:-len(old_suffix)] + " · 创作助手"
+    return conversation
 
 
 def save(db, chat):
@@ -86,7 +94,7 @@ def pin(db, chat, ref):
         side = ref.get("side")
         if side not in ("question", "reply"):
             raise AppError("请选择历史聊天消息。")
-        who = "作者" if side == "question" else "写手"
+        who = "作者" if side == "question" else "创作助手"
         origin = f"第 {item['chapter']} 章 · " if item["chapter"] else ""
         return {"kind": kind, "turn": ref["turn"], "side": side, "chapter": item["chapter"],
                 "label": origin + f"第 {ref['turn']} 轮 · {who}", "text": item[side]}
@@ -166,7 +174,7 @@ def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting)
     payload["discussion"] = []
     used = len(encoded(payload)) + overhead
     if used > limit:
-        raise AppError(f"预计输入 {used} 字符，超过写手输入额度 {limit}。请缩小引用范围或调整模型输入额度。")
+        raise AppError(f"预计输入 {used} 字符，超过创作助手输入额度 {limit}。请缩小引用范围或调整模型输入额度。")
     words = terms(query)
     mentioned = chapter_mentions(query)
     ranked = []

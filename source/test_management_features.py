@@ -11,6 +11,7 @@ from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 import novel
 import providers
+from test_support import enable_ai
 from projects import connection
 from exports import export_document
 
@@ -31,8 +32,29 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(self.action('delete-project',confirm_name='我的小说')['project'], '')
         restarted = novel.Workshop(self.root)
         self.assertEqual(restarted.state('')['projects'], [])
-        new = restarted.action('', 'new-project', {'name':'重开'})['project']
+        new = restarted.action('', 'new-project', {'name':'重开', 'directory':str(self.root / '重开目录')})['project']
         self.assertEqual(restarted.state(new)['project_name'],'重开')
+
+    def test_first_start_defaults_and_project_directory(self):
+        self.assertEqual(self.app.state("main")["ai_features"], {"writer":"none", "review":False, "comment":False})
+        self.assertTrue(all(profile["proxy"] and profile["remember"] == profile["can_remember"]
+                            for profile in self.app.state("main")["settings"].values()))
+        self.assertEqual(self.action("startup-intro"), {"show":True})
+        self.assertEqual(novel.Workshop(self.root).action("main", "startup-intro", {}), {"show":False})
+        for directory in ("", "相对目录"):
+            with self.assertRaises(novel.AppError):
+                self.action("new-project", name="自定目录", directory=directory)
+        destination = self.root / "本地写作" / "新书"
+        project = self.action("new-project", name="自定目录", directory=str(destination))["project"]
+        self.assertEqual(novel.Workshop(self.root).paths[project], destination / "自定目录.noveldb")
+        self.assertFalse((self.root / "自定目录.noveldb").exists())
+        self.assertEqual(Path(self.app.action(project, "save-project", {})["path"]).parent, destination)
+
+    def test_first_start_notice_skips_configured_local_model(self):
+        self.action("settings", role="writer", provider="custom_endpoint", base="http://127.0.0.1/model", model="local")
+        self.assertEqual(self.action("startup-intro"), {"show":False})
+        self.action("settings", role="writer", provider="deepseek", base="", model="remote")
+        self.assertEqual(self.action("startup-intro"), {"show":False})
 
     def test_old_demo_hidden_without_erasing_its_database(self):
         old = self.root/'demo.sqlite3'
@@ -62,7 +84,7 @@ class ManagementTests(unittest.TestCase):
             with self.assertRaises(providers.AppError):self.action('rename-project',name=bad)
 
     def test_named_working_files_survive_create_import_rename_and_relocation(self):
-        book = self.action("new-project", name="桥边")["project"]
+        book = self.action("new-project", name="桥边", directory=str(self.root))["project"]
         self.assertEqual(self.app.paths[book], self.root / "桥边.noveldb")
         self.app.action(book, "card", dict(number=1, title="开篇", goal="", tags="", refs=""))
         version = self.app.action(book, "manual", dict(number=1, body="桥边亮起了灯。"))["version"]
@@ -80,7 +102,7 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(reopened.state(book, 1, version)["draft"]["body"], "桥边亮起了灯。")
 
     def test_old_uuid_database_upgrades_on_save_without_overwriting_a_collision(self):
-        book = self.action("new-project", name="旧书")["project"]
+        book = self.action("new-project", name="旧书", directory=str(self.root))["project"]
         self.app.action(book, "rules", {"rules":"沿用原规则"})
         named = self.app.paths[book]
         legacy = self.root / ("project-" + book + ".sqlite3")
@@ -103,11 +125,13 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(reopened.state(book)["rules"], "沿用原规则")
 
     def test_recreating_a_deleted_name_preserves_the_recovery_file(self):
-        old = self.action("new-project", name="旧街")["project"]
+        old = self.action("new-project", name="旧街", directory=str(self.root / "本次工作目录"))["project"]
         self.app.action(old, "rules", {"rules":"旧项目数据"})
         recovery = self.app.paths[old]
         self.app.action(old, "delete-project", {"confirm_name":"旧街"})
-        new = self.action("new-project", name="旧街")["project"]
+        with self.assertRaisesRegex(novel.AppError, "同名数据库"):
+            self.action("new-project", name="旧街", directory=str(recovery.parent))
+        new = self.action("new-project", name="旧街", directory=str(self.root / "第二次工作目录"))["project"]
         self.assertEqual(self.app.paths[new].name, "旧街.noveldb")
         self.assertNotEqual(self.app.paths[new], recovery)
         self.assertEqual(self.app.state(new)["rules"], "")
@@ -180,6 +204,7 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(unrelated.read_text(),'user backup')
 
     def test_autosave_is_serialized_after_writing(self):
+        enable_ai(self.app)
         self.action('card',number=1,title='章',goal='',tags='',refs='')
         entered, release, saved = threading.Event(), threading.Event(), threading.Event()
         errors=[]

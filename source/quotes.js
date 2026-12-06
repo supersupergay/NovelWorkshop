@@ -75,6 +75,7 @@ function showSelectionTools(event) {
     const link = el("button","对应审稿 #" + (index+1));
     link.onclick = () => {
       switchPanel("review");
+      if (!reviewChoices.cards.get(index)?.expanded) $("issue-toggle-" + index)?.click();
       $("issue-" + index).focus();
     };
     links.append(link);

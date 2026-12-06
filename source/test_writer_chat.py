@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import novel
+from test_support import enable_ai
 import projects
 
 
@@ -18,6 +19,7 @@ class WriterChatTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
         self.app = novel.Workshop(self.directory)
+        enable_ai(self.app)
         self.answer = dict(reply="可以先留一个动作。", summary="备选动作，尚未决定。")
         self.calls = []
         model = patch.object(novel, "call_model", side_effect=self.model)
@@ -38,6 +40,28 @@ class WriterChatTests(unittest.TestCase):
 
     def manuscript(self, n, body):
         return self.act("manual", number=n, body=body)["version"]
+
+    def test_version_cleanup_preserves_chat_and_restorable_workspace(self):
+        self.card(1)
+        draft = self.manuscript(1, "待清理的内容。")
+        ref = {"kind": "draft", "chapter": 1, "version": draft}
+        original = self.send("讨论这份稿件。", 1, draft, [ref])
+        workspace = dict.fromkeys(("title", "goal", "tags", "refs", "notes", "instruction", "rules", "style"), "")
+        workspace.update(active=1, version=draft, override=False, number="1", body="待清理的内容。",
+                         chat_composer={"epoch": 0, "text": "下一条问题。", "refs": [ref]})
+        saved = Path(self.act("autosave", workspace=workspace)["path"])
+        restored = self.act("import-project", content=json.loads(saved.read_text(encoding="utf-8")))["project"]
+        self.app.action(restored, "clean-drafts", {"number":1, "versions":[draft], "confirmed":True})
+        snapshot = self.app.backup(restored)
+        self.assertEqual(snapshot["writer_chat"]["turns"], [{**original, "refs": []}])
+        editor = self.app.state(restored, 1)["workspace"]
+        self.assertIsNone(editor["version"])
+        self.assertEqual(editor["body"], "")
+        self.assertEqual(editor["chat_composer"], {"epoch": 0, "text": "下一条问题。", "refs": []})
+        request = {"epoch":0, "number":1, "question":"继续讨论。"}
+        preview = self.app.action(restored, "chat-preview", request)
+        result = self.app.action(restored, "chat-send", {**request, "token":preview["token"]})
+        self.assertEqual(len(result["turns"]), 2)
 
     def send(self, question, number=None, version=None, refs=None):
         data = dict(epoch=self.app.state("main")["writer_chat"]["epoch"], question=question,
@@ -79,7 +103,10 @@ class WriterChatTests(unittest.TestCase):
         self.assertNotIn("chat_style", self.act("chat-preview", **{**request, "epoch":1})["payload"])
 
     def test_writer_modes_change_the_model_prompt_and_block_disabled_actions(self):
-        self.assertEqual(self.app.state("main")["ai_features"], novel.DEFAULT_AI_FEATURES)
+        self.act("ai-features", features=novel.DEFAULT_AI_FEATURES)
+        with self.assertRaisesRegex(novel.AppError, "已关闭"):
+            self.send("想正式改写。")
+        enable_ai(self.app)
         self.send("想正式改写。")
         self.assertIn("当前环境包含 AI 写作", self.calls[-1][1])
         request = dict(epoch=0, question="想正式写下一章。")
@@ -144,7 +171,7 @@ class WriterChatTests(unittest.TestCase):
         self.assertEqual(payload["previous_draft"], original)
         self.assertIn("决定在十二章", payload["context"]["references"][0]["text"])
         self.assertEqual(self.app.state("main", 3)["draft"]["id"], latest)
-        with patch.object(novel, "write_body", side_effect=novel.AppError("写手超时")):
+        with patch.object(novel, "write_body", side_effect=novel.AppError("创作助手超时")):
             with self.assertRaises(novel.AppError):
                 self.act("selection", token=preview["token"], **data)
         self.assertEqual(self.app.state("main", 3)["draft"]["id"], latest)
@@ -171,7 +198,7 @@ class WriterChatTests(unittest.TestCase):
         data = dict(epoch=0, number=3, instruction="照应第十二章，暂时只写动作。")
         preview = self.act("write-preview", operation="generate", **data)
         self.assertTrue(any(row["turn"] == 1 for row in preview["payload"]["context"]["discussion"]))
-        self.app.settings["writer"]["model"] = "另一写手"
+        self.app.settings["writer"]["model"] = "另一创作助手"
         with self.assertRaisesRegex(novel.AppError, "模型已变化"):
             self.act("generate", token=preview["token"], **data)
         refreshed = self.act("write-preview", operation="generate", **data)
@@ -230,10 +257,10 @@ class WriterChatTests(unittest.TestCase):
         version = self.manuscript(3, "指定的旧稿")
         self.send("对照这版", 3, version, [dict(kind="draft", chapter=3, version=version)])
         self.act("settings", role="writer", provider="custom_chat", base="http://127.0.0.1:1234",
-                 model="新写手", key="", input_limit=12000)
+                 model="新创作助手", key="", input_limit=12000)
         self.send("继续上个问题", 3)
         model, _, payload = self.calls[-1]
-        self.assertEqual(model, "新写手")
+        self.assertEqual(model, "新创作助手")
         self.assertEqual(payload["discussion"][0]["references"][0]["text"], "指定的旧稿")
         expected = self.app.state("main")["writer_chat"]
         self.assertEqual(novel.Workshop(self.directory).state("main")["writer_chat"], expected)

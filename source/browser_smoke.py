@@ -82,6 +82,7 @@ def main():
     command = [str(args.exe.resolve())] if args.exe else [sys.executable, str(Path(__file__).with_name("novel.py"))]
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         root = Path(tmp).resolve() / "中文用户 with spaces"
+        book_directory = root / "用户选的目录"
         options = {"channel":"msedge"} if os.name == "nt" else {"executable_path":shutil.which("chromium")}
         browser = pw.chromium.launch(**options)
         errors = []
@@ -99,11 +100,24 @@ def main():
 
         with server(command, root) as url:
             page = open_page(url)
+            expect(page.locator("#local-intro")).to_be_visible()
+            page.locator("#close-local-intro").click()
+            for control in ("tab-review", "tab-chat", "open-commentary"):
+                expect(page.locator("#" + control)).to_be_hidden()
             page.locator("#project-link").first.click()
             page.locator("#project-new").click()
             page.locator("#project-name").fill("回归小说")
+            page.locator("#project-directory").fill(str(book_directory))
             page.locator("#create-project").click()
             expect(page.locator("#project-tag")).to_have_text("回归小说")
+            assert (book_directory / "回归小说.noveldb").is_file()
+            assert not (root / "回归小说.noveldb").exists()
+            page.locator("#settings-link").click()
+            page.locator("#ai-write").check()
+            page.locator("#ai-review").check()
+            page.locator("#ai-comment").check()
+            page.wait_for_function("() => !preferenceWrites.size")
+            page.locator("#home-link").click()
             paper_before = page.locator(".paper").bounding_box()
             page.locator("#open-card-editor").click()
             expect(page.locator("#card-editor")).to_be_visible()
@@ -140,6 +154,11 @@ def main():
                 expect(page.locator("#body")).to_have_value("离开写作台前的临时编辑")
             page.locator("#open-commentary").click()
             expect(page.locator("#commentator-persona")).to_be_hidden()
+            discussion = page.locator("#commentary-discussion-pane")
+            initial_width = discussion.bounding_box()["width"]
+            page.locator("#commentary-resize").press("ArrowLeft")
+            assert discussion.bounding_box()["width"] == initial_width + 20
+            page.locator("#commentary-resize").press("ArrowRight")
             expect(page.locator("#commentary-empty")).to_be_visible()
             expect(page.locator("#comment")).to_be_disabled()
             expect(page.locator("#commentary-hint")).to_contain_text("第 1 章尚未定稿")
@@ -167,7 +186,8 @@ def main():
                 page.locator("#size-" + area).fill(str(size))
                 page.locator("#line-" + area).fill(str(line))
             expect(page.locator("#font-preview-body")).to_have_css("line-height", "55px")
-            page.locator("#save-fonts").click()
+            expect(page.locator("#font-preview-body br")).to_have_count(3)
+            page.wait_for_function("() => !preferenceWrites.size")
             expect(page.locator("#status")).to_have_text("字体设置已保存")
             page.locator("#settings-night-settings-link").click()
             page.locator("#night-blue").click()
@@ -200,15 +220,15 @@ def main():
                 page.locator("#settings-link").click()
                 expect(page.locator("#ai-settings")).to_be_visible()
 
-            def save_ai_settings():
-                page.locator("#save-ai-features").click()
+            def wait_ai_settings():
+                page.wait_for_function("() => !preferenceWrites.size")
                 expect(page.locator("#status")).to_have_text("AI 功能已保存")
 
             open_ai_settings()
             page.locator("#ai-none").check()
             page.locator("#ai-review").uncheck()
             page.locator("#ai-comment").uncheck()
-            save_ai_settings()
+            wait_ai_settings()
             page.locator("#settings-config-link").click()
             expect(page.locator("#writer-profile-off")).to_be_visible()
             expect(page.locator("#writer-profile-editor")).to_be_hidden()
@@ -222,7 +242,7 @@ def main():
             open_ai_settings()
             page.locator("#ai-chat").check()
             expect(page.locator("#ai-none")).not_to_be_checked()
-            save_ai_settings()
+            wait_ai_settings()
             page.locator("#home-link").click()
             expect(page.locator("#tab-chat")).to_be_visible()
             expect(page.locator("#generate")).to_be_hidden()
@@ -230,7 +250,7 @@ def main():
             open_ai_settings()
             page.locator("#ai-write").check()
             expect(page.locator("#ai-chat")).not_to_be_checked()
-            save_ai_settings()
+            wait_ai_settings()
             page.locator("#home-link").click()
             page.locator("#tab-review").click()
             expect(page.locator("#revision-form")).to_be_visible()
@@ -241,7 +261,7 @@ def main():
             open_ai_settings()
             page.locator("#ai-none").check()
             page.locator("#ai-review").check()
-            save_ai_settings()
+            wait_ai_settings()
             page.locator("#home-link").click()
             page.locator("#tab-review").click()
             expect(page.locator("#review-results")).to_be_visible()
@@ -251,7 +271,7 @@ def main():
             open_ai_settings()
             page.locator("#ai-write").check()
             page.locator("#ai-comment").check()
-            save_ai_settings()
+            wait_ai_settings()
             page.locator("#open-commentary").click()
             expect(page.locator("#commentator-persona")).to_be_hidden()
             page.locator("#home-link").click()
@@ -265,6 +285,7 @@ def main():
             expect(composer).to_have_value("a@b.example @")
             project = page.locator("#project-select").input_value()
             other = open_page(url)
+            expect(other.locator("#local-intro")).to_be_hidden()
             other.locator("#project-link").first.click()
             other.locator("#project-select").select_option(project)
             expect(other.locator("#body")).to_have_value("纸上有一行字。")
@@ -279,7 +300,7 @@ def main():
             expect(other.locator("#number")).to_have_value("1")
             for tab in (page, other):
                 tab.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
-            snapshots = [json.loads(p.read_text(encoding="utf-8")) for p in root.glob("*自动保存.novelproj")]
+            snapshots = [json.loads(p.read_text(encoding="utf-8")) for p in book_directory.glob("*自动保存.novelproj")]
             assert {s["workspace"]["body"] for s in snapshots} == {"纸上有一行字。","另一页的未保存修改"}
             assert all(s["workspace"]["number"] == "3" for s in snapshots)
             other.close()
@@ -325,8 +346,12 @@ def main():
                 page.locator("#project-save").click()
                 expect(page.locator("#status")).to_contain_text(".novelproj")
                 page.locator("#close-project-settings").click()
-                assert all("synthetic-ui-credential" not in p.read_text(encoding="utf-8") for p in root.glob("*.novelproj"))
+                assert all("synthetic-ui-credential" not in p.read_text(encoding="utf-8") for p in book_directory.glob("*.novelproj"))
             expect(page.locator("#stream-text")).to_contain_text("尚未提交的片段")
+            page.locator("#stream-panel > summary").click()
+            expect(page.locator("#stream-close")).to_be_visible()
+            page.locator("#stream-close").click()
+            expect(page.locator("#stream-preview")).to_be_hidden()
             if page.locator("#tab-body").is_visible():
                 page.locator("#tab-body").click()
             page.locator("#home-link").click()
