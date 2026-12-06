@@ -156,6 +156,7 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
             fallback = row["number"]
             rows = sorted([*rows, row], key=lambda entry: ordering[entry["number"]])
     by_number = {row["number"]: row for row in rows}
+    skipped_refs = [ordering.get(number, number) for number in explicit if number not in by_number]
     explicit = [number for number in explicit if number in by_number]
     previous = next((row["number"] for row in reversed(rows) if ordering[row["number"]] < position), None)
     terms = split_terms(card["tags"])
@@ -212,13 +213,14 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
     basis_card = {k: card[k] for k in ("title", "goal", "tags", "pacing")}
     basis_card["refs"] = ",".join(map(str, explicit))
     model_card = {**basis_card, "number": position, "refs": ",".join(str(ordering[n]) for n in explicit)}
-    return {"chapter_index": index[::-1], "card": model_card,
-            "rules": rules, "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements"), "sources": blocks,
-            "basis": {"rules": rules, "previous": previous, "position":position,
-                      "index_count":len(index), "index_hash":index_signature(index[::-1]), **({"draft_source": fallback} if fallback else {}),
-                      "card": basis_card,
-                      "versions": versions,
-                      "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements")}}
+    context = {"chapter_index": index[::-1], "card": model_card,
+               "rules": rules, "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements"), "sources": blocks,
+               "basis": {"rules": rules, "previous": previous, "position":position,
+                         "index_count":len(index), "index_hash":index_signature(index[::-1]), **({"draft_source": fallback} if fallback else {}),
+                         "card": basis_card,
+                         "versions": versions,
+                         "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements")}}
+    return context, skipped_refs
 
 
 def review_is_current(db, number, report):
@@ -829,7 +831,7 @@ class Workshop:
                 raise AppError("每次最多引用 64 项资料。")
             refs = [chat.pin(db, conversation, ref) for ref in raw]
         limit = profile.get("input_limit", chat.DEFAULT_LIMIT)
-        context = make_context(db, card, limit, data.get("draft_fallback") is True)
+        context, skipped_refs = make_context(db, card, limit, data.get("draft_fallback") is True)
         base = None if operation == "generate" else chat.draft_body(db, number, base_id)
         if selection:
             chat.check_selection(base, selection)
@@ -845,7 +847,8 @@ class Workshop:
             query = " ".join((card["title"], card["tags"], card["goal"], instruction))
             chat.assemble(db, conversation, context, refs, number, query,
                           profile.get("input_limit", chat.DEFAULT_LIMIT), overhead, False)
-        preview = chat.preview(profile, WRITER, None, payload, target=(number, operation, base_id, latest))
+        preview = chat.preview(profile, WRITER, None, payload, target=(number, operation, base_id, latest, skipped_refs))
+        preview["skipped_refs"] = skipped_refs
         return context, base, instruction, selection, preview
 
     def _action(self, project, action, data):
@@ -1232,14 +1235,11 @@ class Workshop:
             row = version(db, number, identifier)
             basis = json.loads(row["writing_basis"]) if row["writing_basis"] else {}
             fallback = basis.get("draft_source")
-            context = make_context(db, card, review_limit(settings), draft_fallback=bool(fallback),
-                                   fallback_chapter=fallback)
-            ordering = chapter_store.positions(db)
-            skipped = [ordering.get(int(ref), int(ref)) for ref in split_terms(card["refs"])
-                       if ref not in context["basis"]["versions"]]
+            context, skipped_refs = make_context(db, card, review_limit(settings), draft_fallback=bool(fallback),
+                                                 fallback_chapter=fallback)
         report = review_body(settings, context, row["body"])
-        if skipped:
-            report["skipped_refs"] = skipped
+        if skipped_refs:
+            report["skipped_refs"] = skipped_refs
         with database(path) as db:
             db.execute("BEGIN IMMEDIATE")
             if not review_is_current(db, number, report):

@@ -152,11 +152,17 @@ async function setAiFeatures(writing,review,comment){
  async function configure(role,model){elements.get(role+'-provider').value='custom_endpoint';elements.get(role+'-protocol').value='chat';elements.get(role+'-base').value=base+'/arbitrary?route=chat';elements.get(role+'-model').value=model;await click(role+'-save');}
  await configure('writer','writer');
  elements.get('auto-review').checked=false;elements.get('auto-review').onchange();await wait();
+ elements.get('refs').value='3，9';await click('save-card');
  await click('generate');
  assert(elements.get('input-preview').open);
+ const skippedRefs=elements.get('preview-skipped-refs');
+ assert(!skippedRefs.hidden && skippedRefs.textContent.includes('第 3、9 章'));
+ assert(!elements.get('preview-confirm').hidden);
  assert.equal(elements.get('body').value,'尚未定稿');
  await click('preview-close');
  await click('generate');await click('preview-confirm');assert.equal(elements.get('body').value,'来自创作助手的正文。');assert.equal(reviewCalls,0);assert.equal(run('draft.report'),null);
+ elements.get('refs').value='';await click('save-card');
+ await click('write-preview');assert(skippedRefs.hidden);assert.equal(skippedRefs.textContent,'');await click('preview-close');
  await configure('reviewer','reviewer');await click('review');assert.equal(reviewCalls,2);assert(run('draft.report'));
  elements.get('auto-review').checked=true;elements.get('auto-review').onchange();await wait();
  reviewMode='fail';elements.get('instruction').value='改一下';
