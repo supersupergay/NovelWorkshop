@@ -4,13 +4,13 @@ const BUILD_VERSION = "2026.12.05.2";
 let project = "main", state = {}, active = null, busy = false, draft = null;
 let cardBaseline = "", bodyBaseline = "", rulesBaseline = "", notesBaseline = "";
 let styleBaseline = "", reviewBaseline = "", personaBaseline = "";
-const roles = {writer:"写手", reviewer:"审稿", commentator:"定稿评论"};
+const roles = {writer:"创作助手", reviewer:"审稿", commentator:"定稿评论"};
 const applied = {};
 const buttonIds = ["project-rename", "confirm-rename", "cancel-rename", "save-rules", "new-card", "save-card",
   "generate", "manual", "review", "revise", "approve", "save-style", "project-new", "project-delete", "project-save", "project-open", "save-review-requirements", "apply-directory", "comment", "create-project", "cancel-project", "save-commentator-persona", "send-comment-reply", "delete-comment"];
 let statusVersion = 0, refreshProgress = null;
 let foregroundProgress = null;
-const replyPendingText = "写手正在回复...";
+const replyPendingText = "创作助手正在回复...";
 let latestStatus = {message:"正在加载……", error:false};
 function statusText(message) {
   return message.trimEnd().replace(/。+$|(?<!\.)\.$/u, "");
@@ -51,7 +51,7 @@ let renderedChat = null;
 const conversation = () => state.writer_chat || {epoch:0, turns:[]};
 let activeTool = "review";
 const toolPanels = {review:"review-panel", chat:"writer-panel", ledger:"ledger-panel"};
-const defaultAiFeatures = {writer:"write", review:true, comment:true};
+const defaultAiFeatures = {writer:"none", review:false, comment:false};
 const aiFeatures = () => state.ai_features ?? defaultAiFeatures;
 function toolVisible(tool) {
   const {writer,review} = aiFeatures();
@@ -186,42 +186,41 @@ $("chapter-search").oninput = () => {
   for (const row of $("chapters").children) row.hidden = Boolean(row.title) && !row.title.toLowerCase().includes(query);
 };
 
-const inspector = $("inspector");
-const inspectorResize = $("inspector-resize");
-const minimumInspectorWidth = 250;
-let inspectorDrag = null;
-function maximumInspectorWidth() {
-  return Math.max(minimumInspectorWidth, $("workspace").clientWidth - $("chapter-library").offsetWidth - 270);
+function bindRightResize(panel, container, handle, property, minimum, spaceForLeft, onResize = () => {}) {
+  let drag = null;
+  function maximum() {
+    return Math.max(minimum, container.clientWidth - spaceForLeft());
+  }
+  function resize(width) {
+    const next = Math.round(Math.max(minimum, Math.min(width, maximum())));
+    container.style.setProperty(property, next + "px");
+    updateAria();
+    onResize();
+  }
+  function updateAria() {
+    if (!panel.offsetWidth || !handle.offsetWidth) return;
+    handle.setAttribute("aria-valuemax", String(maximum()));
+    handle.setAttribute("aria-valuenow", String(panel.offsetWidth));
+  }
+  handle.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    drag = {id:event.pointerId, x:event.clientX, width:panel.offsetWidth};
+    handle.setPointerCapture(event.pointerId);
+  };
+  handle.onpointermove = event => {
+    if (event.pointerId === drag?.id) resize(drag.width + drag.x - event.clientX);
+  };
+  handle.onlostpointercapture = () => { drag = null; };
+  handle.onkeydown = event => {
+    const widths = {ArrowLeft:panel.offsetWidth + 20, ArrowRight:panel.offsetWidth - 20,
+      Home:minimum, End:maximum()};
+    if (!Object.hasOwn(widths,event.key)) return;
+    event.preventDefault();
+    resize(widths[event.key]);
+  };
+  if (window.ResizeObserver) new ResizeObserver(updateAria).observe(panel);
 }
-function resizeInspector(width) {
-  const maximum = maximumInspectorWidth();
-  const nextWidth = Math.round(Math.max(minimumInspectorWidth, Math.min(width, maximum)));
-  $("workspace").style.setProperty("--inspector-width", nextWidth + "px");
-  inspectorResize.setAttribute("aria-valuemax", String(maximum));
-  inspectorResize.setAttribute("aria-valuenow", String(nextWidth));
-  syncMarks();
-}
-inspectorResize.onpointerdown = event => {
-  if (!event.isPrimary || event.button !== 0) return;
-  inspectorDrag = {id:event.pointerId, x:event.clientX, width:inspector.offsetWidth};
-  inspectorResize.setPointerCapture(event.pointerId);
-};
-inspectorResize.onpointermove = event => {
-  if (event.pointerId !== inspectorDrag?.id) return;
-  resizeInspector(inspectorDrag.width + inspectorDrag.x - event.clientX);
-};
-inspectorResize.onlostpointercapture = () => { inspectorDrag = null; };
-inspectorResize.onkeydown = event => {
-  const widths = {ArrowLeft:inspector.offsetWidth + 20, ArrowRight:inspector.offsetWidth - 20,
-    Home:minimumInspectorWidth, End:maximumInspectorWidth()};
-  if (!Object.hasOwn(widths,event.key)) return;
-  event.preventDefault();
-  resizeInspector(widths[event.key]);
-};
-if (window.ResizeObserver) {
-  new ResizeObserver(() => {
-    if (!inspector.offsetWidth || !inspectorResize.offsetWidth) return;
-    inspectorResize.setAttribute("aria-valuemax", String(maximumInspectorWidth()));
-    inspectorResize.setAttribute("aria-valuenow", String(inspector.offsetWidth));
-  }).observe(inspector);
-}
+bindRightResize($("inspector"), $("workspace"), $("inspector-resize"), "--inspector-width", 250,
+  () => $("chapter-library").offsetWidth + 270, syncMarks);
+bindRightResize($("commentary-discussion-pane"), $("commentary-section"), $("commentary-resize"),
+  "--discussion-width", 250, () => 430);

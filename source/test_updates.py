@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import novel
+from test_support import enable_ai
 import providers
 import projects
 from test_workshop import review_fixture
@@ -24,6 +25,7 @@ class UpdateTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.app = novel.Workshop(self.root / 'data')
+        enable_ai(self.app)
 
     def action(self, action, **data):
         return self.app.action('main', action, data)

@@ -11,6 +11,7 @@ from datetime import datetime
 from contextlib import ExitStack, closing, contextmanager
 
 from providers import AppError
+from chapters import dependencies
 import writer_chat
 
 FORMAT = "novel-workshop-project"
@@ -325,12 +326,21 @@ class ProjectStore:
         with connection(self.catalog) as db:
             return {row[0]: self.directory / row[1] for row in db.execute("SELECT id,filename FROM projects WHERE deleted=0")}
 
-    def create(self, name, content=None):
+    def create(self, name, content=None, directory=None):
         name = self.valid_name(name)
         if content is not None:
             validate_project(content)
         identifier = uuid.uuid4().hex
-        path = self.new_database(name, identifier)
+        if directory is None:
+            path = self.new_database(name, identifier)
+        else:
+            try:
+                path = self.prepare_directory(directory) / (name + ".noveldb")
+                self.reserve_database(path)
+            except FileExistsError:
+                raise AppError("目标目录已经有同名数据库，请更换项目名称或保存目录。") from None
+            except OSError:
+                raise AppError("保存目录不可用，请检查路径和写入权限。") from None
         try:
             self.initialize(path)
             if content is not None:
@@ -350,24 +360,36 @@ class ProjectStore:
                         ("auto_review", json.dumps(content.get("auto_review", True))),
                         ("commentator_persona", content.get("commentator_persona", "")),
                         ("workspace", json.dumps(content.get("workspace"), ensure_ascii=False))])
+                    # Keep archived report and writing references distinct from future versions.
+                    _, versions = dependencies(db)
+                    if versions:
+                        db.execute("INSERT INTO settings VALUES ('last_draft_id',?)", (str(max(versions)),))
             with connection(self.catalog) as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.valid_name(name)
-                db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, str(path.relative_to(self.directory))))
+                filename = path if directory is not None else path.relative_to(self.directory)
+                db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, str(filename)))
         except Exception:
-            for suffix in ("", "-wal", "-shm"):
+            for suffix in ("", "-wal", "-shm", "-journal"):
                 Path(str(path) + suffix).unlink(missing_ok=True)
             raise
         return identifier
 
+    @staticmethod
+    def prepare_directory(directory):
+        try:
+            destination = Path(directory).expanduser()
+            if not destination.is_absolute():
+                raise AppError("请输入绝对路径，例如 D:\\小说项目。")
+            destination.mkdir(parents=True, exist_ok=True)
+            return destination.resolve()
+        except (RuntimeError, ValueError):
+            raise AppError("保存目录不可用，请检查路径和写入权限。") from None
+
     def relocate(self, identifier, directory):
-        destination = Path(directory).expanduser()
-        if not destination.is_absolute():
-            raise AppError("请输入绝对路径，例如 D:\\小说项目。")
         source = self.paths()[identifier]
         try:
-            destination.mkdir(parents=True, exist_ok=True)
-            destination = destination.resolve()
+            destination = self.prepare_directory(directory)
             name = self.valid_name(self.name(identifier), identifier)
             target = destination / (name + ".noveldb")
             if target == source.parent.resolve() / source.name:

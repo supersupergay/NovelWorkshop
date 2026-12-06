@@ -5,7 +5,7 @@ function refLabel(ref) {
 }
 function messageReference(turn, side) {
   return {kind:"message", turn, side, chapter:conversation().turns[turn-1].chapter,
-    label:"第 " + turn + " 轮 · " + (side === "reply" ? "写手" : "作者")};
+    label:"第 " + turn + " 轮 · " + (side === "reply" ? "创作助手" : "作者")};
 }
 function paintPending() {
   $("chat-refs").replaceChildren();
@@ -87,7 +87,7 @@ function openRefs() {
   $("ref-message").replaceChildren();
   conversation().turns.forEach((t, i) => {
     for (const side of ["question","reply"]) $("ref-message").append(option((i+1) + "/" + side,
-      (t.chapter ? "第 " + t.chapter + " 章 · " : "") + "第 " + (i+1) + " 轮 · " + (side === "question" ? "作者" : "写手") + " · " + t[side].slice(0,64)));
+      (t.chapter ? "第 " + t.chapter + " 章 · " : "") + "第 " + (i+1) + " 轮 · " + (side === "question" ? "作者" : "创作助手") + " · " + t[side].slice(0,64)));
   });
   $("ref-kind").value = state.chapters.length ? "draft" : "rules";
   $("ref-dialog").showModal();
@@ -158,7 +158,7 @@ function paintChat() {
   renderedChat = revision;
   const top = log.scrollTop, atEnd = log.scrollHeight - log.clientHeight - top < 12;
   log.replaceChildren();
-  if (!data.turns.length) log.append(el("p", "可以在这里和写手讨论或试写。", "hint"));
+  if (!data.turns.length) log.append(el("p", "可以在这里和创作助手讨论或试写。", "hint"));
   for (const [index, t] of data.turns.entries()) {
     if (!index || data.turns[index-1].chapter !== t.chapter) {
       log.append(el("h3", t.chapter ? "第 " + displayed(t.chapter) + " 章" : "全书讨论", "turn-chapter"));
@@ -166,7 +166,7 @@ function paintChat() {
     for (const side of ["question","reply"]) {
       const author = side === "question";
       const bubble = el("article", undefined, "chat-turn" + (author ? " user" : ""));
-      bubble.append(el("strong", author ? "作者" : "写手 · " + t.model), el("p", t[side]));
+      bubble.append(el("strong", author ? "作者" : "创作助手 · " + t.model), el("p", t[side]));
       if (author) for (const ref of t.refs) bubble.append(ref.text ? details(ref.label, ref.text) : el("span", ref.label, "badge"));
       if (!author && t.result) bubble.append(el("span", "已保存为稿件 #" + t.result, "badge"));
       const cite = el("button", "引用", "ref-button");
@@ -186,7 +186,7 @@ function showPreview(preview, title, callback, confirmLabel=title) {
   $("preview-meta").textContent = title + " · " + preview.model + " · 预计输入 " + preview.characters + " 字符（额度 " + preview.limit + "）";
   const p = preview.payload, c = p.context || p, box = $("preview-content");
   box.replaceChildren();
-  if (p.chat_style) box.append(details("写手聊天风格", p.chat_style));
+  if (p.chat_style) box.append(details("创作助手聊天风格", p.chat_style));
   if (p.question) box.append(details("本轮问题", p.question));
   if (p.current_chapter) box.append(details("当前章节", p.current_chapter));
   if (p.context) {
@@ -241,7 +241,7 @@ async function sendChat(show) {
   function chatFailed(error) {
     if (!current()) return;
     $("chat-status").textContent = "";
-    status(error.message || "写手聊天请求失败。", true);
+    status(error.message || "创作助手聊天请求失败。", true);
   }
   clearPreviousError();
   track();
@@ -273,7 +273,7 @@ async function sendChat(show) {
     requireAppliedProfiles(["writer"]);
     const preview = await action("chat-preview", data);
     if (!current()) return;
-    if (show || /全文|整章|全篇/.test(data.question) || data.refs.some(r => r.kind === "draft")) showPreview(preview, "发送给写手", () => send(preview));
+    if (show || /全文|整章|全篇/.test(data.question) || data.refs.some(r => r.kind === "draft")) showPreview(preview, "发送给创作助手", () => send(preview));
     else await send(preview);
   } catch (error) { chatFailed(error); }
   finally { finish(); }
@@ -287,17 +287,17 @@ $("personalize").onclick = () => {
   $("chat-style").focus();
 };
 $("cancel-chat-style").onclick = () => $("personalize-dialog").close();
-$("save-chat-style").onclick = () => task("保存写手聊天风格……", async () => {
+$("save-chat-style").onclick = () => task("保存创作助手聊天风格……", async () => {
   const result = await action("chat-style", {style:$("chat-style").value});
   state.chat_style = result.chat_style;
   $("personalize-dialog").close();
-  status("写手聊天风格已保存。");
+  status("创作助手聊天风格已保存。");
 });
 $("chat-clear").onclick = () => {
-  if (!confirm("确定清空本书整段写手聊天？对话、摘要、待发引用和等待中的回复都将清除。已保存的稿件版本仍可查看。")) return;
+  if (!confirm("确定清空本书整段创作助手聊天？对话、摘要、待发引用和等待中的回复都将清除。已保存的稿件版本仍可查看。")) return;
   return task("清空本书聊天……", async () => {
     state.writer_chat = await action("chat-clear", {confirmed:true, epoch:conversation().epoch});
     paintChat();
-    status("本书写手聊天已清空。");
+    status("本书创作助手聊天已清空。");
   });
 };

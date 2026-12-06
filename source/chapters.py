@@ -49,59 +49,50 @@ def move(db, number, target, insert):
 
 
 def dependencies(db):
-    chapters, versions = set(), {}
+    chapters, versions = set(), set()
 
-    def protect(version, reason):
-        versions.setdefault(version, set()).add(reason)
-
-    def visit(obj, reason):
+    def visit(obj):
         if isinstance(obj, list):
             for item in obj:
-                visit(item, reason)
+                visit(item)
         if not isinstance(obj, dict):
             return
         if obj.get("kind") == "issue" and isinstance(obj.get("text"), str):
             try:
-                visit(json.loads(obj["text"]), reason)
+                visit(json.loads(obj["text"]))
             except ValueError:
                 pass  # Imported legacy references may contain a plain-text excerpt.
         for key, value in obj.items():
             if key in {"chapter","number","active","previous","draft_source"} and type(value) is int:
                 chapters.add(value)
             if key in {"version","latest","result","parent"} and type(value) is int:
-                protect(value, reason)
+                versions.add(value)
             if key == "versions" and isinstance(value, dict):
                 for chapter, version in value.items():
                     if re.fullmatch(r"[1-9][0-9]{0,8}", chapter) and type(version) is int:
                         chapters.add(int(chapter))
-                        protect(version, reason)
+                        versions.add(version)
             if key == "source_id" and isinstance(value, str):
-                match = re.fullmatch(r"C(\d+)V(\d+)", value)
-                if match:
+                match = re.fullmatch(r"C([0-9]{1,10})V([0-9]{1,10})", value)
+                if match and obj.get("source_verified"):
                     chapters.add(int(match[1]))
-                    protect(int(match[2]), reason)
-            visit(value, reason)
+                    versions.add(int(match[2]))
+            visit(value)
     for report, basis in db.execute("SELECT report,writing_basis FROM drafts WHERE report IS NOT NULL OR writing_basis IS NOT NULL"):
         if report:
-            visit(json.loads(report), "审稿报告引用")
+            visit(json.loads(report))
         if basis:
-            visit(json.loads(basis), "写作依据引用")
-    for key, data in db.execute("SELECT key,value FROM settings WHERE key IN ('writer_chat','workspace')"):
-        visit(json.loads(data), "写手聊天引用" if key == "writer_chat" else "已保存工作区引用")
+            visit(json.loads(basis))
+    for (data,) in db.execute("SELECT value FROM settings WHERE key IN ('writer_chat','workspace')"):
+        visit(json.loads(data))
     for (refs,) in db.execute("SELECT refs FROM chapters"):
         chapters.update(map(int, re.findall(r"\d+", refs)))
     return chapters, versions
 
 
-def cleanup_reason(identifier, approved, canon, references):
-    if identifier == canon or (approved and (canon is None or identifier > canon)):
-        return "已定稿"
-    return "、".join(sorted(references.get(identifier, ())))
-
-
-def remove(db, chapter, selected=None):
-    referenced_chapters, referenced_versions = dependencies(db)
+def remove(db, chapter, selected=None, confirmed_final=False):
     if selected is None:
+        referenced_chapters, _ = dependencies(db)
         if chapter in referenced_chapters or db.execute("SELECT 1 FROM drafts WHERE chapter=?", (chapter,)).fetchone():
             raise AppError("此章有稿件或仍被引用，无法删除。")
         last = db.execute("SELECT MAX(number) FROM chapters").fetchone()[0]
@@ -113,13 +104,14 @@ def remove(db, chapter, selected=None):
         raise AppError("请勾选要清理的稿件。")
     selected = sorted(set(selected))
     canon = db.execute("SELECT canon FROM chapters WHERE number=?", (chapter,)).fetchone()[0]
+    includes_final = False
     for identifier in selected:
         row = db.execute("SELECT approved FROM drafts WHERE chapter=? AND id=?", (chapter, identifier)).fetchone()
         if not row:
             raise AppError(f"稿件 #{identifier} 已不存在。")
-        reason = cleanup_reason(identifier, row[0], canon, referenced_versions)
-        if reason:
-            raise AppError(f"稿件 #{identifier} 无法清理（{reason}）。")
+        includes_final |= bool(row[0])
+    if includes_final and confirmed_final is not True:
+        raise AppError("所选稿件包含已定稿版本。清理不可恢复，请明确确认后再继续。")
     last = db.execute("SELECT MAX(id) FROM drafts").fetchone()[0]
     db.execute("""INSERT INTO settings VALUES (\x27last_draft_id\x27,?)
                   ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(settings.value AS INTEGER),?)""", (str(last), last))
@@ -128,3 +120,32 @@ def remove(db, chapter, selected=None):
         db.execute("""UPDATE drafts SET parent=(SELECT parent FROM drafts WHERE id=?)
                       WHERE chapter=? AND parent=?""", (identifier, chapter, identifier))
     db.executemany("DELETE FROM drafts WHERE chapter=? AND id=?", ((chapter, v) for v in selected))
+    if canon in selected:
+        replacement = db.execute("SELECT MAX(id) FROM drafts WHERE chapter=? AND approved=1", (chapter,)).fetchone()[0]
+        db.execute("UPDATE chapters SET canon=? WHERE number=?", (replacement, chapter))
+    detach_versions(db, chapter, set(selected))
+
+
+def detach_versions(db, chapter, removed):
+    for key, raw in db.execute("SELECT key,value FROM settings WHERE key IN ('writer_chat','workspace')").fetchall():
+        stored = json.loads(raw)
+        if stored is None:
+            continue
+        if key == "writer_chat":
+            for turn in stored["turns"]:
+                turn["refs"] = [ref for ref in turn["refs"] if ref.get("version") not in removed]
+                plan = turn["plan"]
+                if plan and (plan["version"] in removed or plan["latest"] in removed):
+                    turn["plan"] = turn["result"] = None
+                if turn["result"] in removed:
+                    turn["result"] = None
+        else:
+            composer = stored.get("chat_composer")
+            if composer:
+                composer["refs"] = [ref for ref in composer["refs"] if ref.get("version") not in removed]
+            if stored["version"] in removed:
+                latest = db.execute("SELECT id,body,notes,approved,report FROM drafts WHERE chapter=? ORDER BY id DESC LIMIT 1", (chapter,)).fetchone()
+                notes = (latest["notes"] if latest["approved"] else json.loads(latest["report"] or "{}").get("notes", "")) if latest else ""
+                stored.update(version=latest["id"] if latest else None, body=latest["body"] if latest else "",
+                              notes=notes, instruction="", override=False)
+        db.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(stored, ensure_ascii=False), key))

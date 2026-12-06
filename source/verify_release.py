@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory() as temporary:
     app = namespace['Workshop'](root/'data')
     assert app.state('main')['build_version'] == '2026.12.05.2'
     assert len(app.projects.entries())==1 and not app.state('main')['chapters']
+    app.action("main", "ai-features", {"features": {"writer":"write", "review":True, "comment":False}})
     app.action('main','card',{'number':1,'title':'真实项目','goal':'','tags':'','refs':'','pacing':'先慢后快'})
     def mock_model(profile,role,instructions,payload,schema):
         if role=='writer':return {'body':'修订正文。' if payload['previous_draft'] else '首次正文。'}
