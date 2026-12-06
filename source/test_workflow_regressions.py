@@ -12,7 +12,7 @@ import urllib.request
 from unittest.mock import patch
 
 import novel
-from test_support import enable_ai
+from test_support import enable_ai, open_test_snapshot
 import providers
 from exports import chapter_heading, export_document
 
@@ -86,7 +86,7 @@ class Workflows(unittest.TestCase):
         reviewed = self.app.state("main", 2)["draft"]
         self.assertTrue(reviewed["current_review"])
         self.assertEqual(reviewed["report"]["skipped_refs"], [3, 9])
-        self.act("import-project", content=self.app.backup("main"))
+        open_test_snapshot(self.app, self.app.backup("main"))
         future = self.act("manual", number=3, body="后来才定稿")["version"]
         self.act("approve", number=3, version=future, override=True, notes="")
         self.assertFalse(self.app.state("main", 2)["draft"]["current_review"])
@@ -94,7 +94,7 @@ class Workflows(unittest.TestCase):
             self.act("delete-chapter", number=1, confirmed=True)
         self.act("clean-drafts", number=1, versions=[first], confirmed=True, confirmed_final=True)
         self.act("delete-chapter", number=1, confirmed=True)
-        copied = self.act("import-project", content=self.app.backup("main"))["project"]
+        copied = open_test_snapshot(self.app, self.app.backup("main"))["project"]
         archived = self.app.state(copied, 2)["draft"]
         self.assertEqual(archived["report"]["issues"][0]["source_quote"], "可核对的定稿")
         self.assertIn(issue["source_id"], archived["unavailable_sources"])
@@ -143,7 +143,7 @@ class Workflows(unittest.TestCase):
         self.assertNotEqual(inserted,second)
         self.act("move-chapter", number=inserted, target=1, confirmed=True)
         exported = self.app.backup("main")
-        reopened = self.act("import-project", content=exported)["project"]
+        reopened = open_test_snapshot(self.app, exported)["project"]
         state = self.app.state(reopened, second, revision)
         self.assertEqual([c["number"] for c in state["chapters"]], [inserted,first,second])
         self.assertEqual(state["draft"]["parent"], child)
@@ -169,7 +169,7 @@ class Workflows(unittest.TestCase):
             self.act("clean-drafts", number=1, versions=[second,first], confirmed=True)
         self.assertEqual(len(self.app.state("main",1)["versions"]), 4)
         self.act("clean-drafts", number=1, versions=[third,second], confirmed=True)
-        imported = self.act("import-project", content=self.app.backup("main"))["project"]
+        imported = open_test_snapshot(self.app, self.app.backup("main"))["project"]
         state = self.app.state(imported, 1)
         self.assertEqual([(v["id"],v["parent"]) for v in state["versions"]], [(last,first),(first,None)])
         self.assertTrue(state["versions"][1]["approved"])
@@ -193,7 +193,7 @@ class Workflows(unittest.TestCase):
         state = self.app.state("main",1)
         self.assertIsNone(state["chapters"][0]["canon"])
         self.assertEqual(state["versions"], [])
-        self.act("import-project", content=self.app.backup("main"))
+        open_test_snapshot(self.app, self.app.backup("main"))
         self.assertEqual(self.app.state("main",2)["draft"]["id"], child)
         saved = self.act("manual", number=1, body="重新写作")["version"]
         self.assertGreater(saved, new)
@@ -236,7 +236,7 @@ class Workflows(unittest.TestCase):
         with self.assertRaisesRegex(novel.AppError,"顺序"):
             self.act("manual",number=second,body="误提交",layout=layout)
         saved = self.act("autosave",layout=layout,workspace=workspace,ref_chapters={"1":first})
-        reopened = self.act("import-project",content=json.loads(Path(saved["path"]).read_text(encoding="utf-8")))["project"]
+        reopened = open_test_snapshot(self.app, json.loads(Path(saved["path"]).read_text(encoding="utf-8")))["project"]
         restored = self.app.state(reopened,second)
         self.assertEqual((restored["workspace"]["number"],restored["workspace"]["refs"]), ("3","2"))
         self.assertEqual(restored["workspace"]["body"],"未提交")

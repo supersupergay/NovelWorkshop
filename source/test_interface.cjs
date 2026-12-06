@@ -241,5 +241,12 @@ async function setAiFeatures(writing,review,comment){
  assert(elements.get('diff-result').hidden);
  await click('compare');
  assert(!elements.get('diff-result').hidden);
+ const importedSource=path.join(root,'异地项目.novelproj');
+ fs.writeFileSync(importedSource,JSON.stringify({format:'novel-workshop-project',version:1,name:'异地项目',rules:'原电脑设定',style:'',chapters:[],drafts:[]}));
+ await click('project-link');assert(elements.get('project-settings').open);
+ elements.get('import-project-path').value=importedSource;
+ await click('project-open');assert(!elements.get('project-settings').open);
+ assert.equal(run('state.project_name'),'异地项目');
+ assert(fs.existsSync(path.join(root,'异地项目.noveldb')));
  console.log('PASS: actual UI event script + live HTTP server: initial collapse, field order, new-project dialog, pacing and requirements, generation/revision/review/finalization, directory relocation, direct project save, optional commentator configuration, manual commentary, final-only payload, gating and stale display; body-before-review ordering, auto toggle and manual review, retry/failure preservation, quote selection, persona, reply success/failure and confirmed/cancelled deletion.');
 })().catch(e=>{console.error(e);process.exitCode=1;}) .finally(async()=>{for(const id of intervals)clearInterval(id);if(modelServer)modelServer.close();if(proc.exitCode===null && proc.signalCode===null){const stopped=new Promise(done=>proc.once('exit',done));proc.kill();await stopped;}fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});

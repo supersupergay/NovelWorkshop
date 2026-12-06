@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import novel
-from test_support import enable_ai
+from test_support import enable_ai, open_test_snapshot
 import providers
 import projects
 from test_workshop import review_fixture
@@ -45,13 +45,13 @@ class RevisionFeatureTests(unittest.TestCase):
         self.assertTrue(self.app.state(other)['auto_review'])
         exported = self.app.backup('main')
         self.assertIs(exported['auto_review'],False)
-        imported = self.action('import-project', content=exported)['project']
+        imported = open_test_snapshot(self.app, exported)['project']
         self.assertFalse(self.app.state(imported)['auto_review'])
         for invalid in ('false', 0, None):
             with self.assertRaises(novel.AppError):
                 self.action('auto-review', enabled=invalid)
         old = copy.deepcopy(exported);old.pop('auto_review');old.pop('commentator_persona')
-        old_imported = self.action('import-project',content=old)['project']
+        old_imported = open_test_snapshot(self.app, old)['project']
         self.assertTrue(self.app.state(old_imported)['auto_review'])
 
     def test_generation_and_revision_return_before_any_review_request(self):
@@ -142,7 +142,7 @@ class RevisionFeatureTests(unittest.TestCase):
         self.assertEqual([m['role'] for m in captured[1]['discussion']],['assistant','user','assistant','user'])
         self.assertEqual(len(second['commentary']['messages']),4)
         self.assertEqual(novel.Workshop(self.path).state('main')['commentary'],second['commentary'])
-        imported=self.action('import-project',content=self.app.backup('main'))['project']
+        imported=open_test_snapshot(self.app, self.app.backup('main'))['project']
         self.assertEqual(self.app.state(imported)['commentary'],second['commentary'])
         self.assertEqual(self.app.state(imported)['commentator_persona'],'新的设定，仅对下次新评论生效')
 
@@ -224,7 +224,7 @@ class RevisionFeatureTests(unittest.TestCase):
         first=self.setup_comment()
         content=self.app.backup('main')
         content['commentary'].pop('messages');content['commentary'].pop('persona')
-        imported=self.action('import-project',content=content)['project']
+        imported=open_test_snapshot(self.app, content)['project']
         self.assertEqual(self.app.state(imported)['commentary']['body'],first['commentary']['body'])
         for messages in ([{'role':'system','content':'bad'},{'role':'assistant','content':'bad'}], [{'role':'user','content':'unpaired'}], 'not list'):
             bad=copy.deepcopy(content);bad['commentary']['messages']=messages

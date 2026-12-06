@@ -15,6 +15,7 @@ from unittest.mock import patch
 import novel
 import providers
 import test_support
+from test_support import open_test_snapshot
 
 
 def review_fixture(body, issues=None, notes=""):
@@ -379,7 +380,7 @@ class WorkshopTests(unittest.TestCase):
         data = self.app.backup("fixture")
         self.assertNotIn("never-export-this-key", json.dumps(data))
         self.assertNotIn("provider_writer", json.dumps(data))
-        imported = self.action("import-project", content=data)["project"]
+        imported = open_test_snapshot(self.app, data)["project"]
         restored = self.app.backup(imported)
         self.assertEqual(restored["drafts"], data["drafts"])
         self.assertEqual(restored["chapters"], data["chapters"])
@@ -396,7 +397,7 @@ class WorkshopTests(unittest.TestCase):
         reopened = novel.Workshop(self.path)
         self.assertNotIn(imported, reopened.paths)
         self.assertEqual(reopened.export("fixture"), self.app.export("fixture"))
-        restored_again = self.action("import-project", content=data)["project"]
+        restored_again = open_test_snapshot(self.app, data)["project"]
         self.assertNotEqual(restored_again, imported)
 
     def test_legacy_migration_and_deleting_original_project(self):
@@ -428,7 +429,7 @@ class WorkshopTests(unittest.TestCase):
         bad2["drafts"][0]["report"] = {"basis":{},"issues":[]}
         for data in ({"format":"bad"}, bad, bad2, {**original, "version":True}, {**original,"filename":"../../bad"}):
             with self.assertRaises(novel.AppError):
-                self.action("import-project", content=data)
+                open_test_snapshot(self.app, data)
         self.assertEqual(len(self.app.projects.entries()), count)
         self.assertEqual(self.app.backup("fixture"), original)
 
@@ -461,8 +462,10 @@ class WorkshopTests(unittest.TestCase):
         for number in range(1, 11):
             content["chapters"].append({"number":number,"title":str(number),"goal":"","tags":"","refs":"","canon":number})
             content["drafts"].append({"id":number,"chapter":number,"body":"文" * 50000,"notes":"","report":None,"writing_basis":None,"approved":1,"created":"2026-11-08 00:00:00"})
-        payload = json.dumps({"content":content}, ensure_ascii=False).encode()
-        self.assertGreater(len(payload), 600_000)
+        snapshot = (self.path / "五十万字.novelproj").resolve()
+        snapshot.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+        self.assertGreater(snapshot.stat().st_size, 600_000)
+        payload = json.dumps({"path":str(snapshot)}, ensure_ascii=False).encode()
         request = urllib.request.Request(url+"action/import-project?project=fixture", data=payload,
                                          headers={"Content-Type":"application/json", "Origin":origin})
         with urllib.request.urlopen(request, timeout=10) as response:

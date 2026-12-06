@@ -207,8 +207,8 @@
 </div>
 <dialog id="local-intro" aria-labelledby="local-intro-title" aria-describedby="local-intro-message">
   <h2 id="local-intro-title">本地写作台</h2>
-  <p id="local-intro-message">当前未配置模型 API，你已可以直接作为本地长篇稿纸使用；如需 AI 陪聊理清思路或审稿，可前往「设置 → Ai功能」按需开启。</p>
-  <div class="actions"><button id="close-local-intro" class="primary">开始写作</button></div>
+  <p id="local-intro-message">当前未配置模型 API，你已可以直接作为本地长篇稿纸使用。如需 AI 陪聊理清思路或审稿，可前往「设置 → AI 功能」按需开启。</p>
+  <div class="actions"><button id="close-local-intro" class="primary">开始写作</button><button id="local-intro-settings">前往设置</button></div>
 </dialog>
 <dialog class="editor-dialog" id="rules-dialog" aria-labelledby="rules-dialog-title">
   <div class="row"><h2 id="rules-dialog-title">故事规则</h2><button type="button" id="close-rules-dialog" aria-label="关闭故事规则窗口">关闭</button></div>
@@ -236,14 +236,14 @@
         <button id="project-open">从本地读取项目</button>
         <button id="project-rename">重命名项目</button>
         <button id="project-delete">删除当前项目</button>
-        <input id="project-file" type="file" accept=".novelproj,.json" hidden>
       </div>
       <div class="actions" style="margin-top:10px">
         <button id="project-new">新建项目</button>
       </div>
+      <label id="project-path-label" hidden>项目文件路径<input id="import-project-path" maxlength="32767" placeholder="填写 .novelproj 文件的完整路径"></label>
       <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
       <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
-      <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。读取文件会新建独立副本。</p>
+      <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。</p>
     </div>
 </dialog>
 <dialog id="card-editor" class="chapter-dialog" aria-labelledby="card-dialog-heading">

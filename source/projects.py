@@ -18,6 +18,100 @@ FORMAT = "novel-workshop-project"
 MAX_PROJECT_BYTES = 128 * 1024 * 1024
 
 
+def choose_project_file():
+    if os.name != "nt":
+        raise AppError("请直接填写项目文件的完整路径。")
+    import ctypes
+    from ctypes import wintypes
+
+    class OpenFileName(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
+            ("hInstance", wintypes.HINSTANCE), ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR), ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD), ("lpstrFile", wintypes.LPWSTR),
+            ("nMaxFile", wintypes.DWORD), ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD), ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR), ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", wintypes.LPARAM),
+            ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p), ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    event_callback = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND,
+                                       wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+    user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, event_callback,
+                                      wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+    user32.SetWinEventHook.restype = wintypes.HANDLE
+    user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+    user32.UnhookWinEvent.restype = wintypes.BOOL
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    dialog_start, window_shown = 0x0010, 0x8002
+    hwnd_topmost, keep_position_and_size = wintypes.HWND(-1), 0x0003
+    window_class = ctypes.create_unicode_buffer(16)
+
+    @event_callback
+    def bring_dialog_forward(_hook, _event, window, object_id, child_id, _thread, _time):
+        if window and not object_id and not child_id:
+            if user32.GetClassNameW(window, window_class, len(window_class)) and window_class.value == "#32770":
+                user32.SetWindowPos(window, hwnd_topmost, 0, 0, 0, 0, keep_position_and_size)
+                user32.SetForegroundWindow(window)
+
+    filename = ctypes.create_unicode_buffer(32768)
+    filters = ctypes.create_unicode_buffer("长篇工坊项目\0*.novelproj;*.json\0\0")
+    options = OpenFileName()
+    options.lStructSize = ctypes.sizeof(options)
+    options.hwndOwner = user32.GetForegroundWindow()
+    options.lpstrFilter = ctypes.cast(filters, wintypes.LPCWSTR)
+    options.nFilterIndex = 1
+    options.lpstrFile = ctypes.cast(filename, wintypes.LPWSTR)
+    options.nMaxFile = len(filename)
+    options.lpstrTitle = "选择长篇工坊项目文件"
+    no_change_dir, path_exists, file_exists, explorer = 0x8, 0x800, 0x1000, 0x80000
+    options.Flags = no_change_dir | path_exists | file_exists | explorer
+    dialog = ctypes.windll.comdlg32
+    dialog.GetOpenFileNameW.argtypes = [ctypes.POINTER(OpenFileName)]
+    dialog.GetOpenFileNameW.restype = wintypes.BOOL
+    dialog.CommDlgExtendedError.restype = wintypes.DWORD
+    # Only the picker thread uses per-monitor DPI so the browser and console keep their own scaling.
+    set_dpi = getattr(user32, "SetThreadDpiAwarenessContext", None)
+    previous_dpi = None
+    if set_dpi:
+        set_dpi.argtypes = [wintypes.HANDLE]
+        set_dpi.restype = wintypes.HANDLE
+        per_monitor_v2 = wintypes.HANDLE(-4)
+        previous_dpi = set_dpi(per_monitor_v2)
+    # Observe only this picker thread's windows without customizing the native file dialog.
+    thread = kernel32.GetCurrentThreadId()
+    hooks = [user32.SetWinEventHook(event, event, None, bring_dialog_forward, os.getpid(), thread, 0)
+             for event in (dialog_start, window_shown)]
+    try:
+        if dialog.GetOpenFileNameW(ctypes.byref(options)):
+            return filename.value
+        if dialog.CommDlgExtendedError():
+            raise AppError("无法打开 Windows 文件选择窗口，请填写项目文件的完整路径。")
+        return ""
+    finally:
+        for hook in filter(None, hooks):
+            user32.UnhookWinEvent(hook)
+        if previous_dpi:
+            set_dpi(previous_dpi)
+
+
 @contextmanager
 def connection(path):
     db = sqlite3.connect(path)
@@ -288,6 +382,8 @@ class ProjectStore:
         with connection(self.catalog) as db:
             db.execute("CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, filename TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)")
             db.execute("CREATE TABLE IF NOT EXISTS saved_files (path TEXT PRIMARY KEY, project TEXT NOT NULL, kind TEXT NOT NULL, created REAL NOT NULL, stamp TEXT NOT NULL)")
+            db.execute("""CREATE TABLE IF NOT EXISTS opened_snapshots (
+                         path TEXT PRIMARY KEY, project TEXT NOT NULL, sha256 TEXT NOT NULL, save_back INTEGER NOT NULL)""")
             db.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY)")
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM metadata WHERE key='initialized'").fetchone():
@@ -342,7 +438,7 @@ class ProjectStore:
         with connection(self.catalog) as db:
             return {row[0]: self.directory / row[1] for row in db.execute("SELECT id,filename FROM projects WHERE deleted=0")}
 
-    def create(self, name, content=None, directory=None):
+    def create(self, name, content=None, directory=None, opened_snapshot=None):
         name = self.valid_name(name)
         if content is not None:
             validate_project(content)
@@ -384,16 +480,106 @@ class ProjectStore:
                     _, versions = dependencies(db)
                     if versions:
                         db.execute("INSERT INTO settings VALUES ('last_draft_id',?)", (str(max(versions)),))
-            with connection(self.catalog) as db:
-                db.execute("BEGIN IMMEDIATE")
-                self.valid_name(name)
-                filename = path if directory is not None else path.relative_to(self.directory)
-                db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, str(filename)))
+            filename = path if directory is not None else path.relative_to(self.directory)
+            self.register_project(name, identifier, filename, opened_snapshot)
         except Exception:
             for suffix in ("", "-wal", "-shm", "-journal"):
                 Path(str(path) + suffix).unlink(missing_ok=True)
             raise
         return identifier
+
+    def register_project(self, name, identifier, filename, opened_snapshot):
+        with connection(self.catalog) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.valid_name(name)
+            if opened_snapshot:
+                source, digest, save_back = opened_snapshot
+                existing = db.execute("""SELECT 1 FROM opened_snapshots s JOIN projects p ON p.id=s.project
+                                         WHERE s.path=? AND p.deleted=0""", (str(source),)).fetchone()
+                if existing:
+                    raise AppError("项目文件已在本机打开，请从项目列表切换。")
+                db.execute("INSERT OR REPLACE INTO opened_snapshots VALUES (?,?,?,?)",
+                           (str(source), identifier, digest, save_back))
+            db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, str(filename)))
+
+    def use_working_database(self, name, existing, opened_snapshot):
+        schema = {
+            "chapters": {"number", "title", "goal", "tags", "refs", "canon"},
+            "drafts": {"id", "chapter", "body", "notes", "report", "approved", "created"},
+            "settings": {"key", "value"},
+        }
+        try:
+            for identifier, path in self.paths().items():
+                if path.is_file() and path.samefile(existing):
+                    return identifier, True
+            name = self.valid_name(name)
+            identifier = uuid.uuid4().hex
+            # Inspect the candidate without creating or modifying the database.
+            with closing(sqlite3.connect(existing.as_uri() + "?mode=ro", uri=True)) as db:
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+                for table, fields in schema.items():
+                    columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                    if table not in tables or not fields <= columns:
+                        raise AppError("同名文件不是长篇工坊工作数据库，请移走它后再读取项目。")
+                if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise AppError("同名工作数据库未通过完整性检查，请核对文件后重试。")
+            self.initialize(existing)
+            self.register_project(name, identifier, existing, opened_snapshot)
+        except sqlite3.Error:
+            raise AppError("无法读取或使用同名工作数据库，请检查文件是否完好且目录可写。") from None
+        except OSError:
+            raise AppError("无法使用同名工作数据库，请检查源文件所在目录的权限。") from None
+        return identifier, False
+
+    def open_snapshot(self, filename):
+        source = Path(filename)
+        if not source.is_absolute() or source.suffix.lower() not in {".novelproj", ".json"}:
+            raise AppError("请选择 .novelproj 或 .json 项目文件，或填写文件的完整路径。")
+        try:
+            source = source.resolve(strict=True)
+            if not source.is_file() or source.suffix.lower() not in {".novelproj", ".json"}:
+                raise OSError()
+            with source.open("rb") as stream:
+                raw = stream.read(MAX_PROJECT_BYTES + 1)
+            if len(raw) > MAX_PROJECT_BYTES:
+                raise AppError("项目文件超过 128 MiB，无法读取。")
+        except (OSError, RuntimeError, ValueError):
+            raise AppError("无法读取项目文件，请检查路径和读取权限。") from None
+        try:
+            content = validate_project(json.loads(raw.decode("utf-8-sig")))
+        except (ValueError, RecursionError):
+            raise AppError("无法读取项目文件，请选择长篇工坊保存的项目文件。") from None
+        digest = hashlib.sha256(raw).hexdigest()
+        with connection(self.catalog) as db:
+            opened = db.execute("""SELECT p.id,s.sha256 FROM opened_snapshots s JOIN projects p ON p.id=s.project
+                                   WHERE s.path=? AND p.deleted=0""", (str(source),)).fetchone()
+            saved = db.execute("""SELECT p.id FROM saved_files s JOIN projects p ON p.id=s.project
+                                  WHERE s.path=? AND s.kind='manual' AND p.deleted=0""", (str(source),)).fetchone()
+        if opened or saved:
+            identifier = (opened or saved)[0]
+            if (opened and opened[1] != digest) or (saved and content.get("project_id") != identifier):
+                raise AppError("源项目文件已被外部修改。请先备份当前工作项目，再将此文件另存到其他位置后读取。")
+            if not self.paths()[identifier].is_file():
+                raise AppError("找不到此项目的工作数据库，请检查原保存目录是否可用。")
+            return identifier, True, False
+
+        # Automatically named recovery files and legacy JSON stay available as recovery points.
+        automatic_name = re.search(r"_\d{8}_\d{6}_\d{6}_自动保存$", source.stem)
+        save_back = source.suffix.lower() == ".novelproj" and not automatic_name
+        opened_snapshot = (source, digest, save_back)
+        project_name = source.stem
+        if not automatic_name:
+            candidates = [source.with_suffix(".noveldb")]
+            if project_name.casefold() not in {"profiles", "projects"}:
+                candidates.append(source.with_suffix(".sqlite3"))
+            candidate = next((path for path in candidates if os.path.lexists(path)), None)
+            if candidate:
+                if candidate.is_symlink() or not candidate.is_file():
+                    raise AppError("同名工作数据库不是普通文件，请先检查源目录。")
+                identifier, already_opened = self.use_working_database(project_name, candidate, opened_snapshot)
+                return identifier, already_opened, True
+        identifier = self.create(project_name, content, source.parent, opened_snapshot=opened_snapshot)
+        return identifier, False, False
 
     @staticmethod
     def prepare_directory(directory):
@@ -513,14 +699,23 @@ class ProjectStore:
         temporary = directory / (".save-" + uuid.uuid4().hex + ".tmp")
         try:
             with connection(self.catalog) as db:
+                opened = None if automatic else db.execute(
+                    "SELECT path,sha256,save_back FROM opened_snapshots WHERE project=?",
+                    (identifier,)).fetchone()
+                if opened and opened[2] and Path(opened[0]).parent == directory:
+                    target = Path(opened[0])
+                else:
+                    if opened and target == Path(opened[0]):
+                        target = target.with_stem(name + "_项目")
+                    opened = None
                 registered = db.execute("SELECT project FROM saved_files WHERE path=?", (str(target),)).fetchone()
-                if target.exists() and (not registered or registered[0] != identifier or not self.owned(target, identifier)):
+                if not opened and target.exists() and (not registered or registered[0] != identifier or not self.owned(target, identifier)):
                     raise AppError("保存目录里已有同名文件且不属于本项目，请更换目录或项目名称。")
                 snapshot_hash = None
                 with temporary.open("xb") as stream:
                     encoder = json.JSONEncoder(ensure_ascii=False, indent=None if automatic else 2,
                                                separators=(",", ":") if automatic else None)
-                    digest = hashlib.sha256() if automatic else None
+                    digest = hashlib.sha256() if automatic or opened else None
                     for chunk in encoder.iterencode(content):
                         encoded = chunk.encode("utf-8")
                         stream.write(encoded)
@@ -545,8 +740,17 @@ class ProjectStore:
                         if self.owned(path, identifier):
                             path.unlink()
                         db.execute("DELETE FROM saved_files WHERE path=?", (filename,))
+                if opened and os.path.lexists(target):
+                    if target.is_symlink() or not target.is_file() or target.stat().st_size > MAX_PROJECT_BYTES:
+                        raise AppError("源项目文件已被替换，请改用其他保存目录。")
+                    with target.open("rb") as stream:
+                        if hashlib.sha256(stream.read(MAX_PROJECT_BYTES + 1)).hexdigest() != opened[1]:
+                            raise AppError("源项目文件已被外部修改，请改用其他保存目录。")
                 os.replace(temporary, target)
-                db.execute("INSERT OR REPLACE INTO saved_files VALUES (?,?,?,?,?)", (str(target), identifier, "auto" if automatic else "manual", time.time(), stamp))
+                if opened:
+                    db.execute("UPDATE opened_snapshots SET sha256=? WHERE path=?", (snapshot_hash, str(target)))
+                else:
+                    db.execute("INSERT OR REPLACE INTO saved_files VALUES (?,?,?,?,?)", (str(target), identifier, "auto" if automatic else "manual", time.time(), stamp))
         except OSError:
             raise AppError("项目保存或自动保存清理失败，请检查目录权限和剩余空间。") from None
         finally:

@@ -1,5 +1,15 @@
 """Synthetic fixtures used only by tests; not bundled in the executable."""
 from novel import *
+from tempfile import mkdtemp
+
+
+def open_test_snapshot(app, content, name=""):
+    directory = Path(mkdtemp(prefix="快照-", dir=app.projects.directory)).resolve()
+    source = directory / ((name or directory.name) + ".novelproj")
+    source.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+    return app.action("", "import-project", {"path": str(source)})
+
+
 DEMO_SOURCE = "沈岚看见周砚把黄铜钥匙藏进抽屉。隔着玻璃，她没听见周砚对电话那头说了什么。"
 DEMO_WRONG = "“你把钥匙藏起来，是为了替梁叔隐瞒证据。”沈岚对周砚说。"
 DEMO_FIXED = "“你把钥匙藏起来，是为了替梁叔隐瞒证据？”沈岚问。她盯着他按在抽屉上的手，等他说点什么。"
