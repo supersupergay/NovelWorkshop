@@ -1,5 +1,5 @@
 function refLabel(ref) {
-  return [ref.chapter ? "第 " + displayed(ref.chapter) + " 章" : "", ref.version ? "稿件 #" + ref.version : "",
+  return [ref.chapter ? chapterLabel(ref.chapter) : "", ref.version ? "稿件 #" + ref.version : "",
     ref.label || {draft:"全文", selection:"选段", card:"章节卡", rules:"故事规则", style:"写作风格",
       issue:"审稿意见", message:"历史聊天"}[ref.kind]].filter(Boolean).join(" · ");
 }
@@ -8,6 +8,7 @@ function messageReference(turn, side) {
     label:"第 " + turn + " 轮 · " + (side === "reply" ? "创作助手" : "作者")};
 }
 function paintPending() {
+  pendingRefs = pendingRefs.filter(ref => ref.kind === "message" || !state.deleted_chapters?.[ref.chapter]);
   $("chat-refs").replaceChildren();
   for (const [idx, ref] of pendingRefs.entries()) {
     const chip = el("button", refLabel(ref) + " ×");
@@ -87,7 +88,7 @@ function openRefs() {
   $("ref-message").replaceChildren();
   conversation().turns.forEach((t, i) => {
     for (const side of ["question","reply"]) $("ref-message").append(option((i+1) + "/" + side,
-      (t.chapter ? "第 " + t.chapter + " 章 · " : "") + "第 " + (i+1) + " 轮 · " + (side === "question" ? "作者" : "创作助手") + " · " + t[side].slice(0,64)));
+      (t.chapter ? chapterLabel(t.chapter) + " · " : "") + "第 " + (i+1) + " 轮 · " + (side === "question" ? "作者" : "创作助手") + " · " + t[side].slice(0,64)));
   });
   $("ref-kind").value = state.chapters.length ? "draft" : "rules";
   $("ref-dialog").showModal();
@@ -161,13 +162,16 @@ function paintChat() {
   if (!data.turns.length) log.append(el("p", "可以在这里和创作助手讨论或试写。", "hint"));
   for (const [index, t] of data.turns.entries()) {
     if (!index || data.turns[index-1].chapter !== t.chapter) {
-      log.append(el("h3", t.chapter ? "第 " + displayed(t.chapter) + " 章" : "全书讨论", "turn-chapter"));
+      log.append(el("h3", t.chapter ? chapterLabel(t.chapter) : "全书讨论", "turn-chapter"));
     }
     for (const side of ["question","reply"]) {
       const author = side === "question";
       const bubble = el("article", undefined, "chat-turn" + (author ? " user" : ""));
       bubble.append(el("strong", author ? "作者" : "创作助手 · " + t.model), el("p", t[side]));
-      if (author) for (const ref of t.refs) bubble.append(ref.text ? details(ref.label, ref.text) : el("span", ref.label, "badge"));
+      if (author) for (const ref of t.refs) {
+        const label = ref.chapter ? ref.label.replace(/^(?:第 \d+ 章|已删除章节)/, chapterLabel(ref.chapter)) : ref.label;
+        bubble.append(ref.text ? details(label, ref.text) : el("span", label, "badge"));
+      }
       if (!author && t.result) bubble.append(el("span", "已保存为稿件 #" + t.result, "badge"));
       const cite = el("button", "引用", "ref-button");
       const ref = messageReference(index + 1, side);
@@ -198,7 +202,7 @@ function showPreview(preview, title, callback, confirmLabel=title) {
     if (p.revision_instruction) box.append(details("本次写作要求", p.revision_instruction));
   }
   for (const ref of c.references || []) box.append(details("明确引用 · " + ref.label, ref.text));
-  for (const entry of c.discussion || []) box.append(details("相关聊天 · 第 " + entry.turn + " 轮" + (entry.chapter ? " · 第 " + entry.chapter + " 章" : ""), entry));
+  for (const entry of c.discussion || []) box.append(details("相关聊天 · 第 " + entry.turn + " 轮" + (entry.chapter_deleted ? " · 已删除章节" : entry.chapter ? " · 第 " + entry.chapter + " 章" : ""), entry));
   $("preview-confirm").hidden = !callback;
   $("preview-confirm").textContent = confirmLabel;
   $("input-preview").showModal();

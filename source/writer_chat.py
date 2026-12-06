@@ -80,6 +80,10 @@ def check_selection(body, ref):
         raise AppError("选段与底稿不匹配，请重新选中文字。")
 
 
+def chapter_label(ordering, number):
+    return f"第 {ordering[number]} 章" if number in ordering else "已删除章节"
+
+
 def pin(db, chat, ref):
     """Resolve mutable sources once. Immutable manuscripts keep their stable IDs."""
     if not isinstance(ref, dict):
@@ -95,7 +99,7 @@ def pin(db, chat, ref):
         if side not in ("question", "reply"):
             raise AppError("请选择历史聊天消息。")
         who = "作者" if side == "question" else "创作助手"
-        origin = f"第 {item['chapter']} 章 · " if item["chapter"] else ""
+        origin = chapter_label(positions(db), item["chapter"]) + " · " if item["chapter"] else ""
         return {"kind": kind, "turn": ref["turn"], "side": side, "chapter": item["chapter"],
                 "label": origin + f"第 {ref['turn']} 轮 · {who}", "text": item[side]}
     number = positive(ref.get("chapter"))
@@ -130,9 +134,9 @@ def expand(db, ref, ordering=None):
     if ref["kind"] == "draft":
         data["text"] = draft_body(db, ref["chapter"], ref["version"])
     if ref.get("chapter") is not None:
-        position = (ordering if ordering is not None else positions(db)).get(ref["chapter"],ref["chapter"])
-        data["chapter"] = position
-        data["label"] = re.sub(r"^第 \d+ 章", f"第 {position} 章", ref["label"])
+        ordering = positions(db) if ordering is None else ordering
+        data["chapter"] = ordering.get(ref["chapter"])
+        data["label"] = re.sub(r"^(?:第 \d+ 章|已删除章节)", chapter_label(ordering, ref["chapter"]), ref["label"])
     return data
 
 
@@ -189,6 +193,8 @@ def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting)
     chosen = []
     for _, idx, turn in sorted(ranked, reverse=True):
         meta = {"turn": idx, "chapter": ordering.get(turn["chapter"])}
+        if turn["chapter"] is not None and turn["chapter"] not in ordering:
+            meta["chapter_deleted"] = True
         full = {**meta, "question": turn["question"], "reply": turn["reply"],
                 "references": [expand(db, r, ordering) for r in turn["refs"]]}
         for candidate in (full, {**meta, "summary": turn["summary"]}):

@@ -17,7 +17,8 @@ def allocate(db, preferred):
     reserved = {int(ref) for (refs,) in db.execute("SELECT refs FROM chapters")
                 for ref in re.findall(r"\d+", refs) if int(ref) not in existing}
     identifier = max(preferred, high + 1)
-    if preferred in reserved and preferred not in existing.values():
+    retired = db.execute("SELECT 1 FROM deleted_chapters WHERE number=?", (preferred,)).fetchone()
+    if preferred in reserved and preferred not in existing.values() and not retired:
         identifier = preferred
     else:
         while identifier in reserved:
@@ -90,11 +91,37 @@ def dependencies(db):
     return chapters, versions
 
 
+def detach_workspace_chapters(workspace, deleted):
+    if type(workspace.get("active")) is int and workspace["active"] in deleted:
+        # Recover unsubmitted editor text as a new, unsaved card.
+        workspace.update(active=None, version=None)
+    composer = workspace.get("chat_composer")
+    if isinstance(composer, dict) and isinstance(composer.get("refs"), list):
+        composer["refs"] = [ref for ref in composer["refs"] if not isinstance(ref, dict)
+                            or type(ref.get("chapter")) is not int or ref["chapter"] not in deleted or ref.get("kind") == "message"]
+
+
+def without_ref(refs, number):
+    terms = re.split(r"[,，、\s]+", refs.strip())
+    return ",".join(ref for ref in terms if ref != str(number)) if str(number) in terms else refs
+
+
 def remove(db, chapter, selected=None, confirmed_final=False):
     if selected is None:
-        referenced_chapters, _ = dependencies(db)
-        if chapter in referenced_chapters or db.execute("SELECT 1 FROM drafts WHERE chapter=?", (chapter,)).fetchone():
-            raise AppError("此章有稿件或仍被引用，无法删除。")
+        if db.execute("SELECT 1 FROM drafts WHERE chapter=?", (chapter,)).fetchone():
+            raise AppError("此章仍有稿件，无法删除。")
+        position = positions(db)[chapter]
+        db.execute("INSERT INTO deleted_chapters VALUES (?,?)", (chapter, position))
+        for number, refs in db.execute("SELECT number,refs FROM chapters WHERE refs != ''").fetchall():
+            remaining = without_ref(refs, chapter)
+            if remaining != refs:
+                db.execute("UPDATE chapters SET refs=? WHERE number=?", (remaining, number))
+        row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
+        workspace = json.loads(row[0]) if row else None
+        if workspace:
+            detach_workspace_chapters(workspace, {chapter})
+            workspace["refs"] = without_ref(workspace["refs"], position)
+            db.execute("UPDATE settings SET value=? WHERE key='workspace'", (json.dumps(workspace, ensure_ascii=False),))
         last = db.execute("SELECT MAX(number) FROM chapters").fetchone()[0]
         db.execute("""INSERT INTO settings VALUES ('last_chapter_id',?)
                       ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(settings.value AS INTEGER),?)""", (str(last), last))

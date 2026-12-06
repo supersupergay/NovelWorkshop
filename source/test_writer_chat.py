@@ -63,6 +63,40 @@ class WriterChatTests(unittest.TestCase):
         result = self.app.action(restored, "chat-send", {**request, "token":preview["token"]})
         self.assertEqual(len(result["turns"]), 2)
 
+    def test_delete_quoted_empty_chapter_and_reuse_display_number(self):
+        self.card(1)
+        self.card(2, refs="1")
+        ref = {"kind":"card", "chapter":1}
+        old = self.send("记下本章设想", 1, refs=[ref])
+        workspace = dict.fromkeys(("title", "goal", "tags", "notes", "instruction", "rules", "style"), "")
+        workspace.update(active=2, version=None, override=False, number="2", refs="1", body="未保存的段落",
+                         chat_composer={"epoch":0, "text":"草拟的问题", "refs":[ref]})
+        saved = self.act("save-project", workspace=workspace)
+        imported = self.act("import-project", content=json.loads(Path(saved["path"]).read_text(encoding="utf-8")))["project"]
+        old_layout = self.app.state(imported)["layout"]
+        self.app.action(imported, "delete-chapter", {"number":1, "confirmed":True})
+        recovered = self.app.action(imported, "autosave", {
+            "layout":old_layout, "workspace":{**workspace, "active":1, "number":"1"},
+            "ref_chapters":{"1":1}})
+        editor = json.loads(Path(recovered["path"]).read_text(encoding="utf-8"))["workspace"]
+        self.assertIsNone(editor["active"])
+        self.assertEqual((editor["body"], editor["refs"], editor["chat_composer"]["refs"]), ("未保存的段落", "", []))
+        current = self.app.state(imported)
+        self.assertEqual(current["chapters"][0]["refs"], "")
+        self.assertEqual(current["workspace"]["refs"], "")
+        self.assertEqual(current["workspace"]["body"], "未保存的段落")
+        self.assertEqual(current["workspace"]["chat_composer"]["refs"], [])
+        self.assertEqual(current["writer_chat"]["turns"][0], old)
+        again = self.act("import-project", content=self.app.backup(imported))["project"]
+        new = self.app.action(again, "card", {"number":1, "create":True, "title":"新章", "tags":"", "goal":""})
+        self.assertNotEqual(new["number"], 1)
+        preview = self.app.action(again, "chat-preview", {"epoch":0, "question":"继续", "number":new["number"]})
+        turn = preview["payload"]["discussion"][0]
+        self.assertTrue(turn["chapter_deleted"])
+        self.assertIsNone(turn["references"][0]["chapter"])
+        self.assertEqual(turn["references"][0]["text"], old["refs"][0]["text"])
+        self.assertIn("已删除章节", turn["references"][0]["label"])
+
     def send(self, question, number=None, version=None, refs=None):
         data = dict(epoch=self.app.state("main")["writer_chat"]["epoch"], question=question,
                     number=number, version=version, refs=refs or [])

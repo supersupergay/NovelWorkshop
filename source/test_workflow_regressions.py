@@ -67,6 +67,43 @@ class Workflows(unittest.TestCase):
         small = self.act("write-preview", number=2, operation="generate")
         self.assertLessEqual(small["characters"], 1800)
 
+    def test_review_skips_only_unavailable_required_chapters(self):
+        self.card(1)
+        first = self.act("manual", number=1, body="可核对的定稿")["version"]
+        self.act("approve", number=1, version=first, override=True, notes="")
+        self.card(3)
+        self.act("card", number=2, title="手写章", goal="", tags="", refs="1,3,9")
+        manual = self.act("manual", number=2, body="手写正文")["version"]
+        self.act("ai-features", features={"writer":"none", "review":True, "comment":False})
+        issue = {"kind":"冲突", "severity":"中", "draft_quote":"手写正文", "source_id":f"C1V{first}",
+                 "source_quote":"可核对的定稿", "reason":"前后有出入", "suggestion":"核对表述"}
+        response = {"issues":[issue], "logic":"正常", "ai_style":"自然", "pacing":"适中", "notes":""}
+        with patch("novel.call_model", return_value=response) as model:
+            self.act("review", number=2, version=manual)
+        context = model.call_args.args[3]["context"]
+        self.assertEqual(context["card"]["refs"], "1")
+        self.assertEqual([s["body"] for s in context["sources"]], ["可核对的定稿"])
+        reviewed = self.app.state("main", 2)["draft"]
+        self.assertTrue(reviewed["current_review"])
+        self.assertEqual(reviewed["report"]["skipped_refs"], [3, 9])
+        self.act("import-project", content=self.app.backup("main"))
+        future = self.act("manual", number=3, body="后来才定稿")["version"]
+        self.act("approve", number=3, version=future, override=True, notes="")
+        self.assertFalse(self.app.state("main", 2)["draft"]["current_review"])
+        with self.assertRaisesRegex(novel.AppError, "仍有稿件"):
+            self.act("delete-chapter", number=1, confirmed=True)
+        self.act("clean-drafts", number=1, versions=[first], confirmed=True, confirmed_final=True)
+        self.act("delete-chapter", number=1, confirmed=True)
+        copied = self.act("import-project", content=self.app.backup("main"))["project"]
+        archived = self.app.state(copied, 2)["draft"]
+        self.assertEqual(archived["report"]["issues"][0]["source_quote"], "可核对的定稿")
+        self.assertIn(issue["source_id"], archived["unavailable_sources"])
+        self.act("card", number=2, title="手写章", goal="", tags="", refs="8,9")
+        with patch("novel.call_model", return_value={**response, "issues":[]}) as model:
+            self.act("review", number=2, version=manual)
+        self.assertEqual(model.call_args.args[3]["context"]["card"]["refs"], "")
+        self.assertTrue(self.app.state("main", 2)["draft"]["current_review"])
+
     def test_fallback_parent_and_reordered_import(self):
         first = self.card(1)
         prior = self.act("manual", number=first, body="尚未定稿")["version"]
