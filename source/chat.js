@@ -188,6 +188,9 @@ function paintChat() {
 function showPreview(preview, title, callback, confirmLabel=title) {
   previewAction = callback;
   $("preview-meta").textContent = title + " · " + preview.model + " · 预计输入 " + preview.characters + " 字符（额度 " + preview.limit + "）";
+  const skipped = $("preview-skipped-refs");
+  skipped.hidden = !preview.skipped_refs?.length;
+  skipped.textContent = skipped.hidden ? "" : "缺少必引定稿（第 " + preview.skipped_refs.join("、") + " 章）。继续写作将跳过这些定稿。";
   const p = preview.payload, c = p.context || p, box = $("preview-content");
   box.replaceChildren();
   if (p.chat_style) box.append(details("创作助手聊天风格", p.chat_style));

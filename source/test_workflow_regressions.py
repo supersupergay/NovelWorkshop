@@ -104,6 +104,31 @@ class Workflows(unittest.TestCase):
         self.assertEqual(model.call_args.args[3]["context"]["card"]["refs"], "")
         self.assertTrue(self.app.state("main", 2)["draft"]["current_review"])
 
+    def test_writing_preview_reports_skipped_display_numbers_and_binds_confirmation(self):
+        first = self.card(1)
+        version = self.act("manual", number=first, body="尚未定稿的前章")["version"]
+        self.card(2)
+        self.act("card", number=2, title="续章", goal="", tags="", refs="1,9")
+        self.act("move-chapter", number=2, target=4, confirmed=True)
+        self.act("move-chapter", number=1, target=3, confirmed=True)
+        preview = self.act("write-preview", number=2, operation="generate")
+        self.assertEqual(preview["skipped_refs"], [3, 9])
+        self.assertEqual(preview["payload"]["context"]["card"]["refs"], "")
+        self.assertNotIn("skipped_refs", preview["payload"]["context"])
+
+        fallback = self.act("write-preview", number=2, operation="generate", draft_fallback=True)
+        self.assertEqual(fallback["skipped_refs"], [9])
+        self.assertEqual(fallback["payload"]["context"]["sources"][0]["status"], "未定稿")
+
+        self.act("card", number=2, title="续章", goal="", tags="", refs="1,8")
+        with patch("novel.call_model") as model, self.assertRaisesRegex(novel.AppError, "重新查看并确认"):
+            self.act("generate", number=2, token=preview["token"])
+        model.assert_not_called()
+        self.act("approve", number=first, version=version, override=True, notes="")
+        updated = self.act("write-preview", number=2, operation="generate")
+        self.assertEqual(updated["skipped_refs"], [8])
+        self.assertEqual(updated["payload"]["context"]["card"]["refs"], "3")
+
     def test_fallback_parent_and_reordered_import(self):
         first = self.card(1)
         prior = self.act("manual", number=first, body="尚未定稿")["version"]
