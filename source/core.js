@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const BUILD_VERSION = "2026.12.07.1";
+const BUILD_VERSION = "2026.12.07.2";
 let project = "main", state = {}, active = null, busy = false, draft = null;
 let cardBaseline = "", bodyBaseline = "", rulesBaseline = "", notesBaseline = "";
 let styleBaseline = "", reviewBaseline = "", personaBaseline = "";
