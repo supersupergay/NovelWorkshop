@@ -101,7 +101,12 @@ def main():
         with server(command, root) as url:
             page = open_page(url)
             expect(page.locator("#local-intro")).to_be_visible()
-            page.locator("#close-local-intro").click()
+            expect(page.locator("#local-intro-message")).to_contain_text("设置 → AI 功能")
+            page.get_by_role("button", name="前往设置").click()
+            expect(page.locator("#local-intro")).to_be_hidden()
+            expect(page.locator("#ai-settings")).to_be_visible()
+            expect(page.locator("#ai-none")).to_be_checked()
+            page.locator("#home-link").click()
             for control in ("tab-review", "tab-chat", "open-commentary"):
                 expect(page.locator("#" + control)).to_be_hidden()
             page.locator("#project-link").first.click()

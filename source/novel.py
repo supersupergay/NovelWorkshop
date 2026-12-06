@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit, quote
 import webbrowser
 
 from providers import ModelStream, AppError, PROVIDERS, ROLE_NAMES, SUFFIXES, call_model, needs_key, normalize_base, public_presets, list_models, model_id, validate_destination, normalize_endpoint, endpoint
-from projects import ProjectStore, FORMAT, MAX_PROJECT_BYTES, validate_project, rebase_workspace
+from projects import ProjectStore, FORMAT, choose_project_file, validate_project, rebase_workspace
 from exports import export_document
 import writer_chat as chat
 
@@ -410,6 +410,7 @@ class Workshop:
     def __init__(self, directory):
         directory.mkdir(parents=True, exist_ok=True)
         self.catalog_lock = RLock()
+        self.project_picker_lock = Lock()
         self.project_locks = {}
         self.streams = {}
         self.progress = {}
@@ -535,6 +536,7 @@ class Workshop:
                 fonts = json.loads(get_setting(db, "fonts", "{}"))
                 palette = get_setting(db, "night_palette", "forest")
             return {"ai_features":self.ai_features(), "fonts":fonts, "night_palette":palette, "rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
+                    "native_project_picker":os.name == "nt",
                     "auto_review":True, "chat_style":"", "commentator_persona":"", "workspace":None, "save_directory":"",
                     "can_comment":False, "commentary_stale":False, "commentary_token":"", "providers":public_presets(),
                     "build_version":BUILD_VERSION, "project_id":"", "projects":self.projects.entries(), "project_name":"",
@@ -583,6 +585,7 @@ class Workshop:
         with self.lock:
             result["settings"] = {role: self.profile_state(profile) for role, profile in self.settings.items()}
         result["project_id"] = project
+        result["native_project_picker"] = os.name == "nt"
         result["save_directory"] = str(self.paths[project].parent.resolve())
         result["ai_features"] = self.ai_features()
         result["commentary_token"] = self.comment_token(result["commentary"])
@@ -644,6 +647,13 @@ class Workshop:
             lock.release()
 
     def action(self, project, action, data, emit=None):
+        if action == "pick-project-file":
+            if not self.project_picker_lock.acquire(blocking=False):
+                raise AppError("文件选择窗口已打开。")
+            try:
+                return {"path": choose_project_file()}
+            finally:
+                self.project_picker_lock.release()
         if action == "startup-intro":
             with self.lock, database(self.profile_path) as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -860,16 +870,10 @@ class Workshop:
             self.paths = self.projects.paths()
             return {"project": identifier}
         if action == "import-project":
-            content = validate_project(data.get("content"))
-            base_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', content["name"]).strip().rstrip('. ')[:100] or "导入项目"
-            name, index = base_name + "（导入）", 1
-            existing = {e["name"].casefold() for e in self.projects.entries()}
-            while name.casefold() in existing:
-                index += 1
-                name = base_name + f"（导入{index}）"
-            identifier = self.projects.create(name, content)
+            filename = clean_text(data.get("path"), "项目文件路径", 32767, True)
+            identifier, already_opened, used_database = self.projects.open_snapshot(filename)
             self.paths = self.projects.paths()
-            return {"project": identifier}
+            return {"project": identifier, "already_opened": already_opened, **({"used_database":True} if used_database else {})}
         if action == "delete-project":
             name = next(item["name"] for item in self.projects.entries() if item["id"] == project)
             if data.get("confirm_name") != name:
@@ -1286,7 +1290,7 @@ def handler(workshop, token):
             project = query.get("project", ["main"])[0]
             if route == "state" and project not in workshop.paths:
                 project = next(iter(workshop.paths), "")
-            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/fonts", "action/night-palette", "action/ai-features", "action/startup-intro", "progress"}:
+            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/pick-project-file", "action/fonts", "action/night-palette", "action/ai-features", "action/startup-intro", "progress"}:
                 raise AppError("项目无效。")
             if not post and route == "progress":
                 return self.json_response(200, workshop.progress.get(project, {"stage":"idle", "message":""}))
@@ -1314,8 +1318,7 @@ def handler(workshop, token):
                     return self.json_response(403, {"error": "请求来源无效。"})
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
-                    limit = MAX_PROJECT_BYTES if route == "action/import-project" else 600_000
-                    if not 0 < size <= limit:
+                    if not 0 < size <= 600_000:
                         raise ValueError()
                     data = json.loads(self.rfile.read(size))
                     if not isinstance(data, dict):

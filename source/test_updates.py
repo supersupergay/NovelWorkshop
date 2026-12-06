@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import novel
-from test_support import enable_ai
+from test_support import enable_ai, open_test_snapshot
 import providers
 import projects
 from test_workshop import review_fixture
@@ -64,7 +64,7 @@ class UpdateTests(unittest.TestCase):
         exported = json.loads(target.read_text())
         self.assertEqual(exported['review_requirements'], '不要过早解释主题')
         self.assertIn('pacing', exported['chapters'][0])
-        imported = self.action('import-project', content=exported)['project']
+        imported = open_test_snapshot(self.app, exported)['project']
         self.assertEqual(self.app.state(imported)['review_requirements'], '不要过早解释主题')
         with self.assertRaisesRegex(novel.AppError, '同名'):
             self.action('save-directory', directory=str(original.parent))
@@ -153,7 +153,7 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(novel.AppError, '全部定稿'):
             self.action('comment')
         backup = self.app.backup('main')
-        imported = self.action('import-project', content=backup)['project']
+        imported = open_test_snapshot(self.app, backup)['project']
         self.assertEqual(self.app.state(imported)['commentary']['body'], state['commentary']['body'])
 
     def test_optional_commentator_can_clear_and_failure_preserves_comment(self):
@@ -227,7 +227,7 @@ class UpdateTests(unittest.TestCase):
         content.pop('review_requirements'); content.pop('commentary')
         for card in content['chapters']: card.pop('pacing')
         content['workspace'] = {'active':1, 'version':content['drafts'][0]['id'], 'number':'1','title':'未保存标题','goal':'','tags':'','refs':'','body':'未保存正文','notes':'','instruction':'','rules':'','style':'','override':False}
-        identifier = self.action('import-project',content=content)['project']
+        identifier = open_test_snapshot(self.app, content)['project']
         state = self.app.state(identifier)
         self.assertEqual(state['chapters'][0]['pacing'], '')
         self.assertEqual(state['workspace']['pacing'], '')

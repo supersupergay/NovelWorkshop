@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import novel
-from test_support import enable_ai
+from test_support import enable_ai, open_test_snapshot
 import projects
 
 
@@ -50,7 +50,7 @@ class WriterChatTests(unittest.TestCase):
         workspace.update(active=1, version=draft, override=False, number="1", body="待清理的内容。",
                          chat_composer={"epoch": 0, "text": "下一条问题。", "refs": [ref]})
         saved = Path(self.act("autosave", workspace=workspace)["path"])
-        restored = self.act("import-project", content=json.loads(saved.read_text(encoding="utf-8")))["project"]
+        restored = open_test_snapshot(self.app, json.loads(saved.read_text(encoding="utf-8")))["project"]
         self.app.action(restored, "clean-drafts", {"number":1, "versions":[draft], "confirmed":True})
         snapshot = self.app.backup(restored)
         self.assertEqual(snapshot["writer_chat"]["turns"], [{**original, "refs": []}])
@@ -72,7 +72,7 @@ class WriterChatTests(unittest.TestCase):
         workspace.update(active=2, version=None, override=False, number="2", refs="1", body="未保存的段落",
                          chat_composer={"epoch":0, "text":"草拟的问题", "refs":[ref]})
         saved = self.act("save-project", workspace=workspace)
-        imported = self.act("import-project", content=json.loads(Path(saved["path"]).read_text(encoding="utf-8")))["project"]
+        imported = open_test_snapshot(self.app, json.loads(Path(saved["path"]).read_text(encoding="utf-8")))["project"]
         old_layout = self.app.state(imported)["layout"]
         self.app.action(imported, "delete-chapter", {"number":1, "confirmed":True})
         recovered = self.app.action(imported, "autosave", {
@@ -87,7 +87,7 @@ class WriterChatTests(unittest.TestCase):
         self.assertEqual(current["workspace"]["body"], "未保存的段落")
         self.assertEqual(current["workspace"]["chat_composer"]["refs"], [])
         self.assertEqual(current["writer_chat"]["turns"][0], old)
-        again = self.act("import-project", content=self.app.backup(imported))["project"]
+        again = open_test_snapshot(self.app, self.app.backup(imported))["project"]
         new = self.app.action(again, "card", {"number":1, "create":True, "title":"新章", "tags":"", "goal":""})
         self.assertNotEqual(new["number"], 1)
         preview = self.app.action(again, "chat-preview", {"epoch":0, "question":"继续", "number":new["number"]})
@@ -128,10 +128,10 @@ class WriterChatTests(unittest.TestCase):
         self.act("chat-clear", confirmed=True, epoch=0)
         self.assertEqual(novel.Workshop(self.directory).state("main")["chat_style"], style)
         snapshot = self.app.backup("main")
-        restored = self.act("import-project", content=snapshot)["project"]
+        restored = open_test_snapshot(self.app, snapshot)["project"]
         self.assertEqual(self.app.state(restored)["chat_style"], style)
         del snapshot["chat_style"]
-        legacy = self.act("import-project", content=snapshot)["project"]
+        legacy = open_test_snapshot(self.app, snapshot)["project"]
         self.assertEqual(self.app.state(legacy)["chat_style"], "")
         self.act("chat-style", style="")
         self.assertNotIn("chat_style", self.act("chat-preview", **{**request, "epoch":1})["payload"])
@@ -247,7 +247,7 @@ class WriterChatTests(unittest.TestCase):
         snapshot["writer_chat"]["turns"][0]["plan"] = {
             "operation":"revise", "number":3, "version":old, "latest":old,
             "instruction":"改此处", "selection":None}
-        restored = self.act("import-project", content=snapshot)["project"]
+        restored = open_test_snapshot(self.app, snapshot)["project"]
         self.assertEqual(self.app.backup(restored)["writer_chat"], snapshot["writer_chat"])
         for action in ("chat-write", "write-preview"):
             with self.assertRaises(novel.AppError):
@@ -301,10 +301,10 @@ class WriterChatTests(unittest.TestCase):
         for action in ("save-project", "autosave"):
             path = self.act(action)["path"]
             saved = json.loads(Path(path).read_text(encoding="utf-8"))
-            project = self.act("import-project", content=saved)["project"]
+            project = open_test_snapshot(self.app, saved)["project"]
             self.assertEqual(self.app.state(project)["writer_chat"], expected)
         del saved["writer_chat"]
-        legacy = self.act("import-project", content=saved)["project"]
+        legacy = open_test_snapshot(self.app, saved)["project"]
         self.assertEqual(self.app.state(legacy)["writer_chat"]["turns"], [])
 
     def test_clear_discards_inflight_and_failure_is_retryable(self):

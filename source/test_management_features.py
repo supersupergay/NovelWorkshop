@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 import novel
 import providers
-from test_support import enable_ai
+from test_support import enable_ai, open_test_snapshot
 from projects import connection
 from exports import export_document
 
@@ -56,6 +56,98 @@ class ManagementTests(unittest.TestCase):
         self.action("settings", role="writer", provider="deepseek", base="", model="remote")
         self.assertEqual(self.action("startup-intro"), {"show":False})
 
+    def test_open_project_uses_source_directory_and_updates_the_original_snapshot(self):
+        source = self.root / "小说目录" / "带来的文件.novelproj"
+        source.parent.mkdir()
+        snapshot = {**self.app.backup("main"), "name": "湖边", "rules": "从另一台电脑带来的规则"}
+        source.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+        opened = self.action("import-project", path=str(source))
+        book = opened["project"]
+        self.assertFalse(opened["already_opened"])
+        self.assertEqual(self.app.paths[book], source.parent / "带来的文件.noveldb")
+        self.assertEqual(self.app.state(book)["project_name"], source.stem)
+        self.assertEqual(self.app.state(book)["rules"], snapshot["rules"])
+        self.app.action(book, "rules", {"rules": "本机编辑"})
+        self.assertEqual(self.action("import-project", path=str(source)), {"project": book, "already_opened": True})
+        self.assertEqual(self.app.state(book)["rules"], "本机编辑")
+        self.assertEqual(Path(self.app.action(book, "save-project", {})["path"]), source)
+        self.assertEqual(json.loads(source.read_text(encoding="utf-8"))["rules"], "本机编辑")
+        app = novel.Workshop(self.root)
+        self.assertEqual(app.action("main", "import-project", {"path":str(source)})["project"], book)
+        source.write_text("外部编辑", encoding="utf-8")
+        with self.assertRaisesRegex(novel.AppError, "已被外部修改"):
+            app.action(book, "save-project", {})
+        self.assertEqual(source.read_text(encoding="utf-8"), "外部编辑")
+
+    def test_open_project_uses_its_filename_then_can_be_moved(self):
+        source = self.root / "来自其他电脑.novelproj"
+        snapshot = {**self.app.backup("main"), "name":"异地项目"}
+        source.write_text(json.dumps(snapshot), encoding="utf-8")
+        original = source.read_bytes()
+        destination = self.root / "自选目录"
+        opened = self.action("import-project", path=str(source), directory=str(destination), name="新的名称")
+        book = opened["project"]
+        self.assertEqual(self.app.paths[book], source.with_suffix(".noveldb"))
+        self.assertEqual(self.app.state(book)["project_name"], source.stem)
+        self.app.action(book, "save-directory", {"directory":str(destination)})
+        saved = self.app.action(book, "save-project", {})
+        self.assertEqual(Path(saved["path"]), destination / source.name)
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_open_autosave_keeps_the_recovery_file(self):
+        source = self.root / "异地项目_20261206_100000_123456_自动保存.novelproj"
+        source.write_text(json.dumps({**self.app.backup("main"), "name":"异地项目"}), encoding="utf-8")
+        original = source.read_bytes()
+        book = self.action("import-project", path=str(source))["project"]
+        self.app.action(book, "rules", {"rules": "恢复后修改"})
+        saved = self.app.action(book, "save-project", {})
+        self.assertEqual(Path(saved["path"]), source.with_stem(source.stem + "_项目"))
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_open_project_prefers_existing_database_over_older_snapshot(self):
+        original = novel.Workshop(self.root / "原电脑")
+        folder = self.root / "项目文件夹"
+        book = original.action("main", "new-project", {"name":"原项目", "directory":str(folder)})["project"]
+        original.action(book, "card", {"number":1, "title":"第一章", "goal":"", "tags":"", "refs":""})
+        old = original.action(book, "manual", {"number":1, "body":"快照正文"})["version"]
+        source = Path(original.action(book, "save-project", {})["path"])
+        newer = original.action(book, "manual", {"number":1, "version":old, "body":"工作库中的新正文"})["version"]
+        original_snapshot = source.read_bytes()
+        app = novel.Workshop(self.root / "测试电脑")
+        opened = app.action("main", "import-project", {"path":str(source)})
+        imported = opened["project"]
+        self.assertTrue(opened["used_database"])
+        self.assertEqual(app.paths[imported], folder / "原项目.noveldb")
+        state = app.state(imported, 1)
+        self.assertEqual(state["draft"]["body"], "工作库中的新正文")
+        self.assertEqual([version["id"] for version in state["versions"]], [newer, old])
+        self.assertEqual(app.action("main", "import-project", {"path":str(source)}),
+                         {"project": imported, "already_opened": True})
+        self.assertEqual(source.read_bytes(), original_snapshot)
+
+    def test_same_name_invalid_working_database_is_preserved(self):
+        source = self.root / "另一个项目.novelproj"
+        source.write_text(json.dumps({**self.app.backup("main"), "name":source.stem}), encoding="utf-8")
+        database = source.with_suffix(".noveldb")
+        database.write_bytes(b"not a workshop database")
+        with self.assertRaisesRegex(novel.AppError, "同名工作数据库"):
+            self.action("import-project", path=str(source))
+        self.assertEqual(database.read_bytes(), b"not a workshop database")
+        self.assertEqual(len(self.app.projects.entries()), 1)
+
+    def test_open_project_can_use_same_name_legacy_working_database(self):
+        source = self.root / "旧书.novelproj"
+        source.write_text(json.dumps({**self.app.backup("main"), "name":source.stem}), encoding="utf-8")
+        database = source.with_suffix(".sqlite3")
+        novel.initialize(database)
+        with novel.database(database) as db:
+            db.execute("INSERT INTO settings VALUES ('rules', '旧工作库中的规则')")
+        opened = self.action("import-project", path=str(source))
+        book = opened["project"]
+        self.assertTrue(opened["used_database"])
+        self.assertEqual(self.app.paths[book], database)
+        self.assertEqual(self.app.state(book)["rules"], "旧工作库中的规则")
+
     def test_old_demo_hidden_without_erasing_its_database(self):
         old = self.root/'demo.sqlite3'
         old.write_bytes(b'legacy data')
@@ -88,8 +180,8 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(self.app.paths[book], self.root / "桥边.noveldb")
         self.app.action(book, "card", dict(number=1, title="开篇", goal="", tags="", refs=""))
         version = self.app.action(book, "manual", dict(number=1, body="桥边亮起了灯。"))["version"]
-        copy_id = self.action("import-project", content=self.app.backup(book))["project"]
-        self.assertEqual(self.app.paths[copy_id].name, "桥边（导入）.noveldb")
+        imported = open_test_snapshot(self.app, self.app.backup(book), name="桥边外部快照")["project"]
+        self.assertEqual(self.app.paths[imported].name, "桥边外部快照.noveldb")
         self.app.action(book, "rename-project", {"name":"灯火"})
         self.assertEqual(self.app.paths[book], self.root / "灯火.noveldb")
         self.assertFalse((self.root / "桥边.noveldb").exists())

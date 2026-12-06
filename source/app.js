@@ -223,7 +223,8 @@ function paint() {
   $("style").value = styleBaseline = state.style;
   $("review_requirements").value = reviewBaseline = state.review_requirements || "";
   $("save-directory").value = state.save_directory;
-  $("directory-state").textContent = project ? "点击「保存项目到本地」将在此目录写入 " + state.project_name + ".novelproj。" : "";
+  $("project-path-label").hidden = state.native_project_picker;
+  $("directory-state").textContent = project ? "点击「保存项目到本地」将在此目录写入项目文件。" : "";
   $("auto-review").checked = state.auto_review !== false;
   $("commentator-persona").value = personaBaseline = state.commentator_persona || "";
   $("comment-reply").value = "";
@@ -1070,21 +1071,41 @@ $("project-save").onclick = () => task("保存项目文件……", async () => {
   const result = await action("save-project", {workspace:captureWorkspace()});
   status("项目已保存：" + result.path + "（包含当前未提交的编辑）" + (result.notice || ""));
 });
-$("project-open").onclick = () => { if (canNavigate()) $("project-file").click(); };
-$("project-file").onchange = () => {
-  const file = $("project-file").files[0];
-  $("project-file").value = "";
-  if (!file) return;
-  task("读取项目文件……", async () => {
-    if (file.size > 120 * 1024 * 1024) throw Error("项目文件超过 120 MB，请拆分项目后导入。");
-    let content;
-    try { content = JSON.parse(await file.text()); }
-    catch { throw Error("无法读取项目文件，请选择长篇工坊导出的 .novelproj 文件。"); }
-    const result = await action("import-project", {content});
+$("project-open").onclick = () => {
+  if (!canNavigate()) return;
+  const pathField = $("import-project-path");
+  const path = pathField.value.trim();
+  const nativePicker = state.native_project_picker && !path;
+  if (!nativePicker && !path) {
+    pathField.focus();
+    return;
+  }
+  if ($("project-settings").open) $("project-settings").close();
+  return task(null, async () => {
+    let pathToOpen = path;
+    if (nativePicker) {
+      try { pathToOpen = (await action("pick-project-file", {})).path; }
+      catch (error) {
+        $("project-path-label").hidden = false;
+        openEditor("project-settings", "import-project-path");
+        throw error;
+      }
+    }
+    if (!pathToOpen) return;
+    status("读取项目文件……");
+    const result = await action("import-project", {path:pathToOpen});
+    pathField.value = "";
     project = result.project;
     await load(null, null, true);
-    status("已读取为独立项目：" + state.project_name + "。文件中的未提交编辑已恢复到页面，可继续编辑并保存。");
+    const message = result.used_database ? "已使用同名工作数据库：" : result.already_opened ? "已打开本机项目：" : "已读取项目：";
+    status(message + state.project_name + " · " + state.save_directory);
   });
+};
+$("import-project-path").onkeydown = event => {
+  if (event.key === "Enter" && !event.isComposing) {
+    event.preventDefault();
+    $("project-open").click();
+  }
 };
 $("save-review-requirements").onclick = () => task("保存审稿要求……", async () => {
   await action("review_requirements", {review_requirements:$("review_requirements").value});
@@ -1162,6 +1183,11 @@ $("approve").onclick = () => task("写入定稿……", async () => {
   status("正文和台账已一起定稿。");
 });
 $("close-local-intro").onclick = () => $("local-intro").close();
+$("local-intro-settings").onclick = () => {
+  $("local-intro").close();
+  openSettings();
+  $("settings-ai-settings-link").focus();
+};
 window.addEventListener("beforeunload", event => {
   if (hasUnsaved() || busy || preferenceWrites.size || $("next-title").value || $("next-goal").value) { event.preventDefault(); event.returnValue = ""; }
 });
