@@ -121,8 +121,8 @@ class WorkshopTests(unittest.TestCase):
         self.assertEqual(payload["text"]["format"]["schema"], novel.WRITE_SCHEMA)
 
     def test_profile_keys_are_separate_and_only_metadata_persists(self):
-        self.action("settings", role="writer", provider="deepseek", model="author", base="", key="writer-key")
-        self.action("settings", role="reviewer", provider="anthropic", model="editor", base="", key="editor-key")
+        self.action("settings", role="writer", provider="deepseek", model="author", base="", key="writer-key", remember=False)
+        self.action("settings", role="reviewer", provider="anthropic", model="editor", base="", key="editor-key", remember=False)
         self.action("settings", role="writer", provider="deepseek", model="new-author", base="", key="")
         self.assertEqual(self.app.settings["writer"]["key"], "writer-key")
         self.assertEqual(self.app.settings["reviewer"]["key"], "editor-key")
@@ -401,7 +401,7 @@ class WorkshopTests(unittest.TestCase):
 
     def test_legacy_migration_and_deleting_original_project(self):
         with tempfile.TemporaryDirectory() as directory:
-            directory = Path(directory)
+            directory = Path(directory).resolve()
             old = directory / "novel.sqlite3"
             novel.initialize(old)
             with novel.database(old) as db:
