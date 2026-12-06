@@ -108,6 +108,12 @@ function openSettings(section = "ai-settings") {
   selectSettings(section);
 }
 for (const section of settingsSections) $("settings-" + section + "-link").onclick = () => selectSettings(section);
+function chapterLabel(number) {
+  const retired = state.deleted_chapters?.[number];
+  if (retired) return "已删除章节（原第 " + retired + " 章）";
+  const chapter = state.chapters.find(c => c.number === Number(number));
+  return chapter ? "第 " + (chapter.position ?? chapter.number) + " 章" : "章节不存在";
+}
 function displayed(number) { return state.chapters?.find(c => c.number === Number(number))?.position ?? number; }
 $("settings-link").onclick = () => openSettings();
 $("open-commentary").onclick = () => showPage("commentary");

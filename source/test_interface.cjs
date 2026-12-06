@@ -94,6 +94,13 @@ async function setAiFeatures(writing,review,comment){
  assert(!run('revisionInstruction()').includes('建议：修改'));
  fold.onclick();
  run('busy=true');issueDetails.querySelectorAll('button')[0].onclick();assert.equal(elements.get('body').value.slice(elements.get('body').selectionStart,elements.get('body').selectionEnd),'引文');run('busy=false');
+ run(`state.deleted_chapters = {98:1}; draft.unavailable_sources=["C98V10"];
+      draft.report.skipped_refs=[4,5]; Object.assign(draft.report.issues[0],{source_id:"C98V10",source_quote:"历史摘录"});
+      paintReview()`);
+ const archivedIssue = elements.get('issues').children.find(e=>e.tagName==='article').children[1];
+ assert(archivedIssue.children.some(e=>e.textContent.includes("已删除章节（原第 1 章）") && e.textContent.includes("历史摘录")));
+ assert(!archivedIssue.querySelectorAll('button').some(e=>e.textContent.includes("定位引用原文")));
+ assert(elements.get('issues').children.some(e=>e.textContent.includes("本次未核对第 4、5 章")));
  assert.deepEqual(Array.from(run('quoteRanges("😀甲\\n  乙。", "甲乙。")')[0]),[2,8]);
  assert.equal(run('quoteRanges("只有这里", "没有的引文").length'),0);
  assert.deepEqual(Array.from(run(`quoteRanges('他说：“你好。”','他说:"你好。"')`)[0]),[0,8]);

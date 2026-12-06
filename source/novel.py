@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS chapters (
     number INTEGER PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL,
     tags TEXT NOT NULL, refs TEXT NOT NULL, canon INTEGER
 );
+CREATE TABLE IF NOT EXISTS deleted_chapters (number INTEGER PRIMARY KEY, position INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY, chapter INTEGER NOT NULL REFERENCES chapters(number),
     body TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', report TEXT, writing_basis TEXT,
@@ -155,9 +156,7 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
             fallback = row["number"]
             rows = sorted([*rows, row], key=lambda entry: ordering[entry["number"]])
     by_number = {row["number"]: row for row in rows}
-    missing = [str(ordering.get(number, number)) for number in explicit if number not in by_number]
-    if missing:
-        raise AppError("下列前文章节还没有定稿：" + "、".join(missing))
+    explicit = [number for number in explicit if number in by_number]
     previous = next((row["number"] for row in reversed(rows) if ordering[row["number"]] < position), None)
     terms = split_terms(card["tags"])
     blocks = []
@@ -210,13 +209,14 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
         for block in blocks:
             if block["chapter_id"] == fallback:
                 block["status"] = "未定稿"
-    model_card = {k: card[k] for k in ("title", "goal", "tags", "pacing")}
-    model_card.update(number=position, refs=",".join(str(ordering.get(n,n)) for n in explicit))
+    basis_card = {k: card[k] for k in ("title", "goal", "tags", "pacing")}
+    basis_card["refs"] = ",".join(map(str, explicit))
+    model_card = {**basis_card, "number": position, "refs": ",".join(str(ordering[n]) for n in explicit)}
     return {"chapter_index": index[::-1], "card": model_card,
             "rules": rules, "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements"), "sources": blocks,
             "basis": {"rules": rules, "previous": previous, "position":position,
                       "index_count":len(index), "index_hash":index_signature(index[::-1]), **({"draft_source": fallback} if fallback else {}),
-                      "card": {k: card[k] for k in ("title", "goal", "tags", "refs", "pacing")},
+                      "card": basis_card,
                       "versions": versions,
                       "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements")}}
 
@@ -243,11 +243,18 @@ def review_is_current(db, number, report):
         if not prior or prior["number"] != fallback or prior["canon"] is not None:
             return False
         previous = fallback
+    current_card = dict(card)
+    requested = split_terms(card["refs"])
+    if requested:
+        available = {str(row[0]) for row in db.execute(
+            "SELECT number FROM chapters WHERE (canon IS NOT NULL OR number=?) AND number IN ("
+            + ",".join("?" for _ in requested) + ")", (fallback, *requested))}
+        current_card["refs"] = ",".join(ref for ref in requested if ref in available)
     if (basis.get("review_requirements", "") != get_setting(db, "review_requirements")
             or basis.get("writing_style", "") != get_style(db)
             or basis["card"].get("pacing", "") != card["pacing"]
             or basis["rules"] != get_rules(db) or basis["previous"] != previous
-            or any(card[key] != val for key, val in basis["card"].items())):
+            or any(current_card[key] != val for key, val in basis["card"].items())):
         return False
     for source, source_version in basis["versions"].items():
         row = db.execute("SELECT canon FROM chapters WHERE number=?", (int(source),)).fetchone()
@@ -544,6 +551,7 @@ class Workshop:
                       "chat_style": get_setting(db, "chat_style"),
                       "commentator_persona": get_setting(db, "commentator_persona"),
                       "workspace": json.loads(workspace["value"]) if workspace else None}
+            result["deleted_chapters"] = dict(db.execute("SELECT number,position FROM deleted_chapters"))
             result["writer_chat"] = chat.read(db)
             finals = self.commentary_rows(db, include_body=bool(result["commentary"]))
             result["can_comment"] = self.commentary_ready(finals)
@@ -599,6 +607,9 @@ class Workshop:
                        "writer_chat": chat.read(db),
                        "chapters": [dict(row) for row in db.execute("SELECT * FROM chapters ORDER BY number")],
                        "drafts": [dict(row) for row in db.execute("SELECT * FROM drafts ORDER BY id")]}
+            deleted = dict(db.execute("SELECT number,position FROM deleted_chapters"))
+            if deleted:
+                content["deleted_chapters"] = {str(n): position for n, position in deleted.items()}
             for card in content["chapters"]:
                 if card["position"] is None:
                     del card["position"]
@@ -909,9 +920,13 @@ class Workshop:
                     layout = get_setting(db, "layout")
             content = self.backup(project)
             content["workspace"] = data.get("workspace")
+            stale_editor = action == "autosave" and data.get("layout", layout) != layout and isinstance(content["workspace"], dict)
+            deleted = set(map(int, content.get("deleted_chapters", {})))
+            if stale_editor and deleted:
+                chapter_store.detach_workspace_chapters(content["workspace"], deleted)
             validate_project(content)
-            if action == "autosave" and data.get("layout", layout) != layout and content["workspace"] is not None:
-                content["workspace"] = rebase_workspace(content["workspace"], content["chapters"], data.get("ref_chapters", {}))
+            if stale_editor:
+                content["workspace"] = rebase_workspace(content["workspace"], content["chapters"], data.get("ref_chapters", {}), deleted)
             automatic = action == "autosave"
             compare_hash = previous_hash if automatic and time.time() - last < 1800 else None
             target, snapshot_hash = self.projects.save(project, content, automatic, compare_hash)
@@ -1073,7 +1088,8 @@ class Workshop:
             goal = clean_text(data.get("goal"), "章节目标", 12000)
             pacing = clean_text(data.get("pacing", ""), "行文节奏", 6000)
             tags = clean_text(data.get("tags"), "标签", 1000)
-            refs = split_terms(clean_text(data.get("refs"), "参考章节编号", 200))
+            raw_refs = data.get("refs")
+            refs = split_terms(clean_text("" if raw_refs is None else raw_refs, "参考章节编号", 200))
             if len(refs) > 12 or any(not re.fullmatch("[1-9][0-9]{0,8}", ref) for ref in refs):
                 raise AppError("参考章节请输入最多 12 个其他章节编号，例如 1，3，9。")
             with database(path) as db:
@@ -1085,10 +1101,16 @@ class Workshop:
                     if target in display and not data.get("insert"):
                         raise AppError("此章号已存在，请选择插入章节。")
                     number = chapter_store.allocate(db, target)
+                elif db.execute("SELECT 1 FROM deleted_chapters WHERE number=?", (number,)).fetchone():
+                    raise AppError("该章节已删除，请刷新后新建章节。")
                 if data.get("display_refs"):
                     if any(int(ref) not in display and int(ref) in ordering for ref in refs):
                         raise AppError("引用章号不存在，请核对当前章节顺序。")
                     refs = [str(display.get(int(ref), int(ref))) for ref in refs]
+                if refs:
+                    retired = {str(row[0]) for row in db.execute(
+                        "SELECT number FROM deleted_chapters WHERE number IN (" + ",".join("?" for _ in refs) + ")", refs)}
+                    refs = [ref for ref in refs if ref not in retired]
                 if str(number) in refs:
                     raise AppError("参考章节不能包含本章。")
                 db.execute("""INSERT INTO chapters(number,title,goal,tags,refs,pacing) VALUES (?,?,?,?,?,?)
@@ -1212,7 +1234,12 @@ class Workshop:
             fallback = basis.get("draft_source")
             context = make_context(db, card, review_limit(settings), draft_fallback=bool(fallback),
                                    fallback_chapter=fallback)
+            ordering = chapter_store.positions(db)
+            skipped = [ordering.get(int(ref), int(ref)) for ref in split_terms(card["refs"])
+                       if ref not in context["basis"]["versions"]]
         report = review_body(settings, context, row["body"])
+        if skipped:
+            report["skipped_refs"] = skipped
         with database(path) as db:
             db.execute("BEGIN IMMEDIATE")
             if not review_is_current(db, number, report):

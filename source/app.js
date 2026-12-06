@@ -308,6 +308,7 @@ function paintReview() {
     $("issues").append(empty);
     return;
   }
+  if (report.skipped_refs?.length) $("issues").append(el("p", "本次未核对第 " + report.skipped_refs.join("、") + " 章，审稿时没有可用的引用稿件。", "hint"));
   if (report.draft_characters) $("issues").append(el("p", "本次审查正文：" + report.draft_characters + " 字符", "hint"));
   if (report.model) $("issues").append(el("p", "审稿模型 " + report.model, "hint"));
   if (!draft.current_review) $("issues").append(el("p", "章节卡、前文版本或规则有变化，请重新审查。", "hint"));
@@ -357,7 +358,7 @@ function paintReview() {
     }
     if (issue.source_quote && !sameQuotedPlace(issue)) {
       const source = /^C(\d+)V(\d+)$/.exec(issue.source_id);
-      const ref = source ? "第 " + displayed(source[1]) + " 章 · 稿件 #" + source[2] : issue.source_id === "RULES" ? "故事规则" : issue.source_id === "DRAFT" ? "本章正文" : "未知出处";
+      const ref = source ? chapterLabel(source[1]) + " · 稿件 #" + source[2] : issue.source_id === "RULES" ? "故事规则" : issue.source_id === "DRAFT" ? "本章正文" : "未知出处";
       const unavailable = draft.unavailable_sources?.includes(issue.source_id);
       details.append(el("p", ref + (unavailable ? "（原稿已清理）｜" : issue.source_verified ? "｜" : "（引文未核实）｜") + issue.source_quote, "quote"));
       if (issue.source_id === "DRAFT") {
@@ -609,7 +610,7 @@ function changeChapterOrder(name) {
     const moving = name === "move-chapter";
     const target = Number($("move-target").value), number = chapterAction.number;
     if (moving && !$("move-target").checkValidity()) throw Error("请输入有效章号。");
-    const question = moving ? "移动到第 " + target + " 章？" : "删除第 " + displayed(number) + " 章空章？";
+    const question = moving ? "移动到第 " + target + " 章？" : "删除第 " + displayed(number) + " 章空章？其他章节卡将移除此引用。历史聊天和审稿摘录仍可查看。";
     if (!confirm(question)) return;
     await action(name, {number, target, confirmed:true});
     if (moving) $("move-chapter-dialog").close();

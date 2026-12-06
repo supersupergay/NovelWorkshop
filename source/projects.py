@@ -65,7 +65,7 @@ def basis(value):
         integer(version)
 
 
-def rebase_workspace(workspace, chapters, references):
+def rebase_workspace(workspace, chapters, references, deleted):
     """Translate the validated editor snapshot's display numbers after another tab reorders the book."""
     positions = {c["number"]: c.get("position", c["number"]) for c in chapters}
     occupied = set(positions.values())
@@ -76,6 +76,8 @@ def rebase_workspace(workspace, chapters, references):
             chapter_id = references[ref]
             if type(chapter_id) is int and chapter_id in positions:
                 return str(positions[chapter_id])
+            if type(chapter_id) is int and chapter_id in deleted:
+                return ""
             if chapter_id is None and int(ref) not in occupied:
                 return ref
         raise AppError("参考章号已变动，无法确认编辑中的引用。请核对章号后保存。")
@@ -84,6 +86,8 @@ def rebase_workspace(workspace, chapters, references):
     if updated["active"] is not None:
         updated["number"] = str(positions[updated["active"]])
     updated["refs"] = re.sub(r"[0-9]+", display_reference, updated["refs"])
+    if deleted and updated["refs"] != workspace["refs"]:
+        updated["refs"] = ",".join(filter(None, re.split(r"[,，、\s]+", updated["refs"])))
     if len(updated["refs"]) > 200:
         raise AppError("重新编号后参考章节超过 200 字符，请核对后保存。")
     return updated
@@ -154,7 +158,7 @@ def validate_project(value):
     try:
         if not isinstance(value, dict) or value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] != 1:
             raise ValueError("unsupported format")
-        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
+        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "deleted_chapters", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
             raise ValueError("unexpected fields")
         name = text(value["name"], 120).strip()
         if not name:
@@ -208,6 +212,13 @@ def validate_project(value):
             if len(refs) > 12 or any(not re.fullmatch(r"[1-9][0-9]{0,8}", r) or int(r) == number for r in refs):
                 raise ValueError("invalid references")
             chapters[number] = card
+        deleted = value.get("deleted_chapters", {})
+        if not isinstance(deleted, dict):
+            raise ValueError("invalid deleted chapters")
+        for key, position in deleted.items():
+            if not re.fullmatch(r"[1-9][0-9]{0,8}", key) or int(key) in chapters:
+                raise ValueError("invalid deleted chapter")
+            integer(position)
         for draft in value["drafts"]:
             if set(draft) - {"parent"} != {"id", "chapter", "body", "notes", "report", "writing_basis", "approved", "created"}:
                 raise ValueError("invalid draft")
@@ -223,12 +234,17 @@ def validate_project(value):
                 basis(draft["writing_basis"])
             report = draft["report"]
             if report is not None:
-                if not isinstance(report, dict) or set(report) - {"issues", "notes", "basis", "mode", "provider", "model", "logic", "ai_style", "pacing", "draft_characters", "draft_sha256"}:
+                if not isinstance(report, dict) or set(report) - {"issues", "notes", "basis", "mode", "provider", "model", "logic", "ai_style", "pacing", "draft_characters", "draft_sha256", "skipped_refs"}:
                     raise ValueError("invalid report")
                 for key in ("logic", "ai_style", "pacing"):
                     text(report.get(key, ""), 16000)
                 text(report.get("draft_characters", ""), 20)
                 text(report.get("draft_sha256", ""), 64)
+                skipped = report.get("skipped_refs", [])
+                if not isinstance(skipped, list) or len(skipped) > 12:
+                    raise ValueError("invalid skipped chapter references")
+                for number in skipped:
+                    integer(number)
                 basis(report["basis"])
                 text(report["notes"], 16000)
                 if report["mode"] not in ("demo", "api"):
@@ -257,7 +273,7 @@ def validate_project(value):
                 integer(canon)
                 if canon not in drafts or drafts[canon]["chapter"] != card["number"] or not drafts[canon]["approved"]:
                     raise ValueError("invalid canon")
-        writer_chat.validate(value.get("writer_chat", writer_chat.empty()), chapters, drafts)
+        writer_chat.validate(value.get("writer_chat", writer_chat.empty()), chapters.keys() | set(map(int, deleted)), drafts)
         validate_workspace(value.get("workspace"), chapters, drafts, value.get("writer_chat", writer_chat.empty()))
         return value
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
@@ -360,6 +376,10 @@ class ProjectStore:
                         ("auto_review", json.dumps(content.get("auto_review", True))),
                         ("commentator_persona", content.get("commentator_persona", "")),
                         ("workspace", json.dumps(content.get("workspace"), ensure_ascii=False))])
+                    deleted = content.get("deleted_chapters", {})
+                    if deleted:
+                        db.executemany("INSERT INTO deleted_chapters VALUES (?,?)", deleted.items())
+                        db.execute("INSERT INTO settings VALUES ('last_chapter_id',?)", (str(max(map(int, deleted))),))
                     # Keep archived report and writing references distinct from future versions.
                     _, versions = dependencies(db)
                     if versions:
