@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as temporary:
     namespace = {'__name__':'packaged_novel','__file__':str(root/'novel.py')}
     exec(marshal.loads(contents['novel']), namespace)
     app = namespace['Workshop'](root/'data')
-    assert app.state('main')['build_version'] == '2026.12.07.1'
+    assert app.state('main')['build_version'] == '2026.12.07.2'
     assert len(app.projects.entries())==1 and not app.state('main')['chapters']
     app.action("main", "ai-features", {"features": {"writer":"write", "review":True, "comment":False}})
     app.action('main','card',{'number':1,'title':'真实项目','goal':'','tags':'','refs':'','pacing':'先慢后快'})

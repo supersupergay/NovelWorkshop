@@ -1,4 +1,4 @@
-长篇工坊 2026.12.07.1 验证记录
+长篇工坊 2026.12.07.2 验证记录
 
 源码版通过前后端联动与 Chromium 回归。本地 Windows x64 EXE 通过结构、图标、运行库、源码与字节码校验，以及打包入口冒烟检查。
 正式发布包使用 GitHub Actions 在 Windows x64 上构建并通过 Edge 回归的 EXE。发布包内的 BUILD.json 与 VERIFICATION.txt 记录对应提交、构建链接与实测结果。
