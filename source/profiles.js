@@ -56,6 +56,7 @@ function buildProfiles() {
       paintProfileSummary(role, profileInput(role));
     };
     $(role + "-provider").onchange = () => {
+      hiddenQuery.delete(role);
       const preset = state.providers[$(role + "-provider").value];
       $(role + "-protocol").value = preset.suffix === "/responses" ? "responses" : preset.suffix === "/messages" ? "messages" : "chat";
       $(role + "-base").value = preset.base;
@@ -69,6 +70,7 @@ function buildProfiles() {
       $(role + "-key-state").textContent = "请填入此服务商的模型 ID 和密钥，再应用设置。";
     };
     $(role + "-base").oninput = () => {
+      hiddenQuery.delete(role);
       const key = $(role + "-key");
       if (key.value) key.value = "";
       clearModels(role);
@@ -139,9 +141,10 @@ function clearModels(role) {
   option.value = "";
   $(role + "-models").replaceChildren(option);
 }
+const hiddenQuery = new Set();
 function profileInput(role) {
   const limit = role === "commentator" ? "" : $(role + "-limit").value;
-  return {provider:$(role + "-provider").value, base:$(role + "-base").value.trim(),
+  return {protected_query:hiddenQuery.has(role), provider:$(role + "-provider").value, base:$(role + "-base").value.trim(),
     max_tokens:$(role+"-max_tokens").value ? Number($(role+"-max_tokens").value) : null,
     temperature:$(role+"-temperature").value ? Number($(role+"-temperature").value) : null,
     proxy:$(role+"-proxy").checked, remember:$(role+"-remember").checked,
@@ -172,13 +175,17 @@ function paintProfile(role, profile) {
   for (const field of ["temperature","max_tokens"]) $(role + "-" + field).value = profile[field] ?? "";
   for (const field of ["remember","proxy"]) $(role + "-" + field).checked = Boolean(profile[field]);
   $(role + "-remember-label").hidden = !profile.can_remember;
+  profile.protected_query ??= false;
+  if (profile.protected_query) hiddenQuery.add(role);
+  else hiddenQuery.delete(role);
   applied[role] = profile;
   paintProfileSummary(role, profile);
   setKeyVisibility(role, false);
   for (const field of ["provider", "base", "model", "protocol"]) $(role + "-" + field).value = profile[field] ?? (field === "protocol" ? "chat" : "");
   $(role + "-key").value = "";
   const label = profile.key_unavailable ? "请重新填写此账户的密钥。" : profile.has_key ? "密钥已配置。" : profile.configured ? "本机地址无需密钥。" : "尚未配置密钥。";
-  $(role + "-key-state").textContent = label;
+  $(role + "-key-state").textContent = profile.query_unavailable ? "请重新填写包含鉴权参数的完整 API 地址。" :
+    profile.protected_query ? "地址参数已隐藏。" + (profile.remember ? "已使用 Windows 账户加密保存。" : "重启后需重新填写完整地址。") : label;
   showDestination(role);
 }
 function requireAppliedProfiles(selected, ignoreKey = false) {

@@ -150,6 +150,43 @@ def main():
             page.locator("#body").fill("纸上有一行字。")
             page.locator("#body").press("Control+s")
             expect(page.locator("#status")).to_contain_text("正文已保存为新版本")
+            # A failed first or second read must leave the visible book as the write target.
+            current = page.evaluate("project")
+            for failure in (1, 2):
+                count = 0
+                def interrupt(route):
+                    nonlocal count
+                    count += 1
+                    if count == failure:
+                        route.abort()
+                    else:
+                        route.continue_()
+                page.locator("#project-link").first.click()
+                page.route("**/state?*", interrupt)
+                page.locator("#project-select").select_option("main")
+                page.wait_for_function("() => !busy")
+                page.unroute("**/state?*", interrupt)
+                assert count == failure
+                assert page.evaluate("project === state.project_id && project === displayedLocation.project")
+                expect(page.locator("#project-select")).to_have_value(current)
+                expect(page.locator("#body")).to_have_value("纸上有一行字。")
+                page.locator("#close-project-settings").click()
+            page.reload()
+            expect(page.locator("#project-tag")).to_have_text("回归小说")
+            page.wait_for_function("() => !busy && displayedLocation")
+            assert not page.evaluate("needsExitConfirmation()")
+            assert page.evaluate("""() => {
+                pendingRefs.push({kind:'rules'});
+                const active = needsExitConfirmation();
+                composers.set('main', {text:'', refs:[pendingRefs.pop()]});
+                const hidden = needsExitConfirmation();
+                composers.delete('main');
+                $('personalize-dialog').showModal();
+                $('chat-style').value = '尚未提交';
+                const editing = needsExitConfirmation();
+                $('personalize-dialog').close();
+                return active && hidden && editing && !needsExitConfirmation();
+            }""")
             page.locator("#body").fill("离开写作台前的临时编辑")
             for key in ("rules", "style", "review_requirements"):
                 page.locator("#open-" + key).click()
@@ -320,10 +357,11 @@ def main():
             expect(page.locator("#writer-key")).to_have_attribute("type", "password")
             page.locator("#writer-provider").select_option("custom_endpoint")
             with paused_model() as model_url:
-                page.locator("#writer-base").fill(model_url)
+                page.locator("#writer-base").fill(model_url + "?token=synthetic-query")
                 page.locator("#writer-model").fill("mock-writer")
                 page.locator("#writer-save").click()
                 expect(page.locator("#status")).to_contain_text("设置已应用")
+                expect(page.locator("#writer-base")).to_have_value(model_url)
                 page.locator("#home-link").click()
                 page.locator("#generate").click()
                 page.locator("#preview-confirm").click()

@@ -1,1 +1,10 @@
-/dist/*.zip
+/dist/
+/build/
+__pycache__/
+*.py[cod]
+*.noveldb
+*.noveldb-*
+*.novelproj
+*.sqlite3
+*.sqlite3-*
+*.lnk

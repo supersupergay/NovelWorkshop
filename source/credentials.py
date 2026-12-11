@@ -1,9 +1,21 @@
 """Optional user-scoped Windows credential protection."""
 import ctypes
 import os
+import re
 from ctypes import wintypes
 
 from providers import AppError
+
+
+def public_endpoint(url):
+    # Arbitrary query fields can carry credentials, including signed URLs.
+    # Only display ordinary routing/version fields with simple values.
+    base, _, query = url.partition("?")
+    if not query:
+        return url
+    visible = [field for field in query.split("&")
+               if re.fullmatch(r"(?:api-version|version|tenant)=[a-zA-Z0-9._-]+", field)]
+    return base + ("?" + "&".join(visible) if visible else "")
 
 
 class Blob(ctypes.Structure):

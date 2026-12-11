@@ -16,8 +16,8 @@ from pe_icon import with_icon
 from page import render
 
 
-def build_executable(target, bootloader, files, interpreter_name):
-    bootloader = with_icon(bootloader, Path(__file__).with_name("icon.ico").read_bytes())
+def build_executable(target, bootloader, files, interpreter_name, manifest=None):
+    bootloader = with_icon(bootloader, Path(__file__).with_name("icon.ico").read_bytes(), manifest)
     target.parent.mkdir(parents=True, exist_ok=True)
     toc = bytearray()
     with target.open("wb") as executable:
@@ -40,9 +40,12 @@ def build_executable(target, bootloader, files, interpreter_name):
                                      archive_length, toc_offset, len(toc), version, interpreter_name.encode("ascii")))
 
 
-def app_files():
+def app_files(desktop=None):
     directory = Path(__file__).parent
-    script = compile((directory / "novel.py").read_bytes(), "novel.py", "exec")
+    entry = "desktop" if desktop else "novel"
+    script = compile((directory / f"{entry}.py").read_bytes(), f"{entry}.py", "exec")
+    if desktop:
+        desktop = [*desktop, ("novel.py", b"x", (directory / "novel.py").read_bytes())]
     return [
         ("interface.html", b"x", render(directory)),
         *((name, b"x", (directory / name).read_bytes()) for name in ("credentials.py", "chapters.py", "page.py")),
@@ -52,15 +55,17 @@ def app_files():
         ("exports.py", b"x", (directory / "exports.py").read_bytes()),
         ("icon.ico", b"x", (directory / "icon.ico").read_bytes()),
         ("PYZ-00.pyz", b"z", b"PYZ\0" + importlib.util.MAGIC_NUMBER + struct.pack("!i", 12) + marshal.dumps([])),
-        ("novel", b"s", marshal.dumps(script)),
+        *(desktop or []),
+        (entry, b"s", marshal.dumps(script)),
     ]
 
 
-def build_windows(embed_zip, wheel, target):
+def build_windows(embed_zip, wheel, target, desktop=None):
     if sys.version_info[:2] != (3, 13):
         raise SystemExit("Run this build with CPython 3.13.")
     with zipfile.ZipFile(wheel) as package, zipfile.ZipFile(embed_zip) as runtime:
-        bootloader = package.read("PyInstaller/bootloader/Windows-64bit-intel/run.exe")
+        launcher = "runw.exe" if desktop else "run.exe"
+        bootloader = package.read(f"PyInstaller/bootloader/Windows-64bit-intel/{launcher}")
         stdlib = runtime.read("python313.zip")
         with zipfile.ZipFile(io.BytesIO(stdlib)) as library:
             if library.read("encodings/__init__.pyc")[:4] != importlib.util.MAGIC_NUMBER:
@@ -73,7 +78,9 @@ def build_windows(embed_zip, wheel, target):
             ("PyInstaller-COPYING.txt", b"x",
              package.read(next(name for name in package.namelist() if name.endswith("/COPYING.txt")))),
         ])
-        build_executable(target, bootloader, files + app_files(), "python313.dll")
+        # runw.exe imports COMCTL32 ordinal 380 before any Python code can run.
+        manifest = Path(__file__).with_name("desktop.manifest").read_bytes() if desktop else None
+        build_executable(target, bootloader, files + app_files(desktop), "python313.dll", manifest)
 
 
 def read_archive(path):
@@ -105,6 +112,8 @@ def rebuild_existing(existing, target):
     bootloader, entries, library = read_archive(existing)
     if not bootloader.startswith(b"MZ") or library != "python313.dll":
         raise ValueError("Expected Windows x64 Python 3.13 runtime")
+    if any(name == "desktop" for name, _, _ in entries):
+        raise ValueError("Rebuild the GUI and its native window with build_desktop.py")
     replacements = app_files()
     names = {name for name, _, _ in replacements}
     runtime = [entry for entry in entries if entry[0] not in names]

@@ -1,8 +1,8 @@
-"""Build-time PE32+ icon resource writer (Microsoft PE resource format)."""
+"""Build-time PE32+ icon and application manifest resource writer."""
 import struct
 
 
-def with_icon(image, ico):
+def with_icon(image, ico, manifest=None):
     data = bytearray(image)
     pe = struct.unpack_from('<I', data, 60)[0]
     optional = pe + 24
@@ -41,6 +41,9 @@ def with_icon(image, ico):
         icons[i+1]={0:(ico[offset:offset+size],0)}
         group += struct.pack('<BBBBHHIH',width,height,colors,res,planes,bits,size,i+1)
     tree={3:icons,14:{1:{0:(bytes(group),0)}}}
+    if manifest:
+        # RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID, LANG_NEUTRAL.
+        tree[24] = {1: {0: (manifest, 0)}}
     resources=bytearray()
     leaves=[]
     def directory(node):

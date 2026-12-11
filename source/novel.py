@@ -46,8 +46,9 @@ HTML = Path(__file__).with_name("interface.html")
 
 
 @contextmanager
-def database(path):
-    db = sqlite3.connect(path, timeout=10)
+def database(path, *, create=False):
+    mode = "rwc" if create else "rw"
+    db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=" + mode, uri=True, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     try:
@@ -57,8 +58,8 @@ def database(path):
         db.close()
 
 
-def initialize(path):
-    with database(path) as db:
+def initialize(path, *, create=True):
+    with database(path, create=create) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         for table, field in (("chapters","position"), ("drafts","parent")):
@@ -68,6 +69,13 @@ def initialize(path):
             db.execute("ALTER TABLE drafts ADD COLUMN writing_basis TEXT")
         if "pacing" not in {row["name"] for row in db.execute("PRAGMA table_info(chapters)")}:
             db.execute("ALTER TABLE chapters ADD COLUMN pacing TEXT NOT NULL DEFAULT ''")
+
+
+def update_workspace(db, **changes):
+    workspace = json.loads(get_setting(db, "workspace", "null"))
+    if workspace:
+        workspace.update(changes)
+        db.execute("UPDATE settings SET value=? WHERE key='workspace'", (json.dumps(workspace, ensure_ascii=False),))
 
 
 def get_rules(db):
@@ -415,9 +423,7 @@ class Workshop:
         self.streams = {}
         self.progress = {}
         self.projects = ProjectStore(directory, initialize)
-        self.paths = self.projects.paths()
-        for project, path in self.paths.items():
-            initialize(path)
+        self.paths = self.available_paths()
         self.lock = Lock()
         self.settings = {}
         self.profile_path = directory / "profiles.sqlite3"
@@ -425,7 +431,7 @@ class Workshop:
         with database(self.profile_path) as db:
             if not db.execute("SELECT 1 FROM settings WHERE key='profiles_migrated'").fetchone():
                 old_path = directory / "novel.sqlite3"
-                if old_path.exists():
+                if old_path in self.paths.values():
                     with database(old_path) as old:
                         for row in old.execute("SELECT key,value FROM settings WHERE key IN ('provider_writer','provider_reviewer')"):
                             db.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (row["key"], row["value"]))
@@ -443,17 +449,89 @@ class Workshop:
                 profile["model"] = model_id(profile, profile["model"])
                 profile["key"] = ""
                 db.execute("CREATE TABLE IF NOT EXISTS credentials(role TEXT PRIMARY KEY, secret BLOB NOT NULL)")
-                saved_key = db.execute("SELECT secret FROM credentials WHERE role=?", (role,)).fetchone()
-                if saved_key and os.name == "nt":
+                public_base = credentials.public_endpoint(profile["base"])
+                if public_base != profile["base"]:
+                    # Remove plaintext query credentials from legacy settings.
+                    profile["protected_query"] = True
                     try:
-                        profile["key"] = credentials.transform(saved_key[0], self.key_binding(role, profile), decrypt=True).decode()
+                        self.store_endpoint(db, role, profile)
+                    except AppError:
+                        db.execute("DELETE FROM credentials WHERE role=?", (role + ":endpoint",))
+                    self.store_public_profile(db, role, profile)
+                elif profile.get("protected_query"):
+                    try:
+                        profile["base"] = self.read_secret(db, role + ":endpoint", profile)
+                    except AppError:
+                        profile["query_unavailable"] = True
+                if not profile.get("query_unavailable") and db.execute(
+                        "SELECT 1 FROM credentials WHERE role=?", (role,)).fetchone():
+                    try:
+                        profile["key"] = self.read_secret(db, role, profile)
                     except AppError:
                         profile["key_unavailable"] = True
                 self.settings[role] = profile
 
+    def available_paths(self):
+        # A disconnected project drive must not block startup or create an empty replacement.
+        paths = {}
+        for project, path in self.projects.paths().items():
+            try:
+                if not path.is_file():
+                    continue
+                if getattr(self, "paths", {}).get(project) != path:
+                    self.projects.check_database(path)
+                    initialize(path, create=False)
+                    self.recover_workspace(project, path)
+                paths[project] = path
+            except (OSError, sqlite3.Error, AppError):
+                continue
+        return paths
+
+    def recover_workspace(self, project, path):
+        # R3 saved the editor only in the portable file. Reuse it once, and
+        # only when the underlying book still matches that exact snapshot.
+        with database(path) as db:
+            if get_setting(db, "workspace_checked"):
+                return
+            try:
+                snapshot = self.projects.manual_snapshot(project)
+            except (AppError, OSError):
+                return
+            if not snapshot or not snapshot.get("workspace"):
+                return
+            current = self.backup(project, path)
+            if all(snapshot.get(key) == current.get(key) for key in (current.keys() | snapshot.keys())
+                   - {"workspace", "name", "project_id"}):
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace',?)",
+                           (json.dumps(snapshot["workspace"], ensure_ascii=False),))
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace_checked','1')")
+
     @staticmethod
     def key_binding(role, profile):
         return json.dumps([role, profile["provider"], profile["base"]], ensure_ascii=False)
+
+    def read_secret(self, db, role, profile):
+        row = db.execute("SELECT secret FROM credentials WHERE role=?", (role,)).fetchone()
+        if not row:
+            raise AppError("请重新填写地址中的鉴权参数。")
+        return credentials.transform(row[0], self.key_binding(role, profile), decrypt=True).decode()
+
+    @staticmethod
+    def store_public_profile(db, role, profile):
+        public = {key:value for key, value in profile.items()
+                  if key not in {"key", "key_unavailable", "query_unavailable"}}
+        public["base"] = credentials.public_endpoint(profile["base"])
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                   (f"provider_{role}", json.dumps(public, ensure_ascii=False)))
+
+    def store_endpoint(self, db, role, profile):
+        slot = role + ":endpoint"
+        if profile["remember"] and profile.get("protected_query"):
+            public = dict(profile, base=credentials.public_endpoint(profile["base"]))
+            secret = credentials.transform(profile["base"].encode(), self.key_binding(slot, public))
+            db.execute("INSERT OR REPLACE INTO credentials VALUES (?,?)", (slot, secret))
+        else:
+            db.execute("DELETE FROM credentials WHERE role=?", (slot,))
 
     @staticmethod
     def profile_state(profile):
@@ -461,10 +539,12 @@ class Workshop:
                 "key_unavailable": profile.get("key_unavailable", False),
                 "max_tokens": profile.get("max_tokens"), "temperature": profile.get("temperature"),
                 "proxy": profile.get("proxy", False),
-                "provider": profile["provider"], "base": profile["base"], "model": profile["model"],
+                "provider": profile["provider"], "base": credentials.public_endpoint(profile["base"]), "model": profile["model"],
+                "protected_query": profile.get("protected_query", False),
+                "query_unavailable": profile.get("query_unavailable", False),
                 "protocol": profile.get("protocol", PROVIDERS[profile["provider"]].protocol), "has_key": bool(profile["key"]),
                 **({"input_limit": profile["input_limit"]} if "input_limit" in profile else {}),
-                "configured": bool(profile["model"] and (profile["key"] or profile["provider"] == "custom_endpoint" or not needs_key(profile["base"])))}
+                "configured": bool(not profile.get("query_unavailable") and profile["model"] and (profile["key"] or profile["provider"] == "custom_endpoint" or not needs_key(profile["base"])))}
 
     def input_profile(self, role, data, require_model=True):
         provider_id = clean_text(data.get("provider"), "服务商", 40, True)
@@ -479,10 +559,15 @@ class Workshop:
             raise AppError("API 密钥包含无效字符。")
         with self.lock:
             previous = self.settings[role]
+            if data.get("protected_query") is True and previous.get("protected_query"):
+                if previous.get("query_unavailable") or previous["provider"] != provider_id or credentials.public_endpoint(previous["base"]) != base:
+                    raise AppError("请重新填写包含鉴权参数的完整 API 地址。")
+                base = previous["base"]
             if not key and previous["provider"] == provider_id and previous["base"] == base:
                 key = previous["key"]
             defaults = {"remember": previous.get("remember", os.name == "nt"), "proxy": previous.get("proxy", True)}
         profile = {"provider": provider_id, "base": base, "model": model, "key": key, "protocol": data.get("protocol", "chat") if provider_id == "custom_endpoint" else provider.protocol}
+        profile["protected_query"] = credentials.public_endpoint(base) != base
         profile["model"] = model_id(profile, model)
         for field, default in defaults.items():
             if type(data.get(field, default)) is not bool:
@@ -508,16 +593,15 @@ class Workshop:
 
     def save_profile(self, role, data):
         profile = self.input_profile(role, data, require_model=role != "commentator")
-        public = {key: value for key, value in profile.items() if key != "key"}
         with self.lock:
             with database(self.profile_path) as db:
+                self.store_endpoint(db, role, profile)
                 if profile["remember"] and profile["key"]:
                     secret = credentials.transform(profile["key"].encode(), self.key_binding(role, profile))
                     db.execute("INSERT OR REPLACE INTO credentials VALUES (?,?)", (role, secret))
                 else:
                     db.execute("DELETE FROM credentials WHERE role=?", (role,))
-                db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
-                           (f"provider_{role}", json.dumps(public, ensure_ascii=False)))
+                self.store_public_profile(db, role, profile)
             self.settings[role] = profile
             return self.profile_state(profile)
 
@@ -530,16 +614,42 @@ class Workshop:
         check_ai_feature(features, "chat")
         return chat.CHAT_SYSTEM + chat.CHAT_MODES[features["writer"]]
 
-    def state(self, project, number=None, selected=None):
+    @staticmethod
+    def chapter_edits(db, result):
+        editor = result["workspace"]
+        if not editor:
+            return False
+        cards = {c["number"]: c for c in result["chapters"]}
+        card = cards.get(editor["active"])
+        if not card or editor["instruction"] or editor["override"]:
+            return True
+        def position(number):
+            return str(cards.get(number, {}).get("position") or number)
+        expected = {key:card[key] for key in ("title", "goal", "tags", "pacing")}
+        expected["number"] = position(editor["active"])
+        expected["refs"] = re.sub(r"\d+", lambda m: position(int(m[0])), card["refs"])
+        row = db.execute("SELECT * FROM drafts WHERE id=? AND chapter=?",
+                         (editor["version"], editor["active"])).fetchone()
+        expected["body"] = row["body"] if row else ""
+        expected["notes"] = ""
+        if row and row["approved"]:
+            expected["notes"] = row["notes"]
+        elif row and row["report"] and editor["notes"]:
+            expected["notes"] = json.loads(row["report"]).get("notes", "")
+        return any(editor.get(key, "") != value for key, value in expected.items())
+
+    def state(self, project, number=None, selected=None, *, refresh=False):
+        entries = [item for item in self.projects.entries() if item["id"] in self.paths]
         if not project:
             with database(self.profile_path) as db:
                 fonts = json.loads(get_setting(db, "fonts", "{}"))
                 palette = get_setting(db, "night_palette", "forest")
-            return {"ai_features":self.ai_features(), "fonts":fonts, "night_palette":palette, "rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
+                night = get_setting(db, "night_mode", "false") == "true"
+            return {"ai_features":self.ai_features(), "fonts":fonts, "night_palette":palette, "night_mode":night, "rules":"", "style":"", "review_requirements":"", "chapters":[], "commentary":None,
                     "native_project_picker":os.name == "nt",
                     "auto_review":True, "chat_style":"", "commentator_persona":"", "workspace":None, "save_directory":"",
                     "can_comment":False, "commentary_stale":False, "commentary_token":"", "providers":public_presets(),
-                    "build_version":BUILD_VERSION, "project_id":"", "projects":self.projects.entries(), "project_name":"",
+                    "build_version":BUILD_VERSION, "project_id":"", "projects":entries, "project_name":"",
                     "settings":{role:self.profile_state(p) for role,p in self.settings.items()}}
         with database(self.paths[project]) as db:
             db.execute("BEGIN")
@@ -566,10 +676,13 @@ class Workshop:
                 report = entry.pop("canon_report")
                 entry["stale"] = bool(report and not review_is_current(db, entry["number"], json.loads(report)))
                 result["chapters"].append(entry)
+            result["workspace_dirty"] = self.chapter_edits(db, result)
             if number is not None:
                 result["versions"] = [dict(row) for row in db.execute(
                     "SELECT id,parent,length(body) characters,approved, created, report IS NOT NULL AS reviewed FROM drafts WHERE chapter=? ORDER BY id DESC",
                     (number,))]
+                if refresh and not any(item["id"] == selected for item in result["versions"]):
+                    selected = None
                 chosen = selected or (result["versions"][0]["id"] if result["versions"] else None)
                 if chosen:
                     draft = dict(version(db, number, chosen))
@@ -595,13 +708,13 @@ class Workshop:
             result["night_palette"] = get_setting(db, "night_palette", "forest")
         result["providers"] = public_presets()
         result["build_version"] = BUILD_VERSION
-        result["projects"] = self.projects.entries()
+        result["projects"] = entries
         result["project_name"] = next(item["name"] for item in result["projects"] if item["id"] == project)
         return result
 
-    def backup(self, project):
+    def backup(self, project, path=None):
         name = next(item["name"] for item in self.projects.entries() if item["id"] == project)
-        with database(self.paths[project]) as db:
+        with database(path or self.paths[project]) as db:
             db.execute("BEGIN")
             content = {"format": FORMAT, "version": 1, "name": name, "project_id": project, "rules": get_rules(db), "style": get_style(db),
                        "review_requirements": get_setting(db, "review_requirements"),
@@ -687,6 +800,12 @@ class Workshop:
             with database(self.profile_path) as db:
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('fonts',?)", (json.dumps(fonts),))
             return {"fonts": fonts}
+        if action == "theme":
+            if type(data.get("night")) is not bool:
+                raise AppError("夜晚模式参数无效。")
+            with database(self.profile_path) as db:
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('night_mode',?)", (json.dumps(data["night"]),))
+            return {"night_mode": data["night"]}
         if action == "night-palette":
             palette = data.get("palette")
             if palette not in ("forest", "charcoal", "blue", "coffee"):
@@ -867,19 +986,19 @@ class Workshop:
         if action == "new-project":
             directory = clean_text(data.get("directory", ""), "保存目录", 2000, True)
             identifier = self.projects.create(data.get("name"), directory=directory)
-            self.paths = self.projects.paths()
+            self.paths = self.available_paths()
             return {"project": identifier}
         if action == "import-project":
             filename = clean_text(data.get("path"), "项目文件路径", 32767, True)
             identifier, already_opened, used_database = self.projects.open_snapshot(filename)
-            self.paths = self.projects.paths()
+            self.paths = self.available_paths()
             return {"project": identifier, "already_opened": already_opened, **({"used_database":True} if used_database else {})}
         if action == "delete-project":
             name = next(item["name"] for item in self.projects.entries() if item["id"] == project)
             if data.get("confirm_name") != name:
                 raise AppError("删除确认的项目名称不一致。")
             self.projects.delete(project)
-            self.paths = self.projects.paths()
+            self.paths = self.available_paths()
             return {"project": next(iter(self.paths), "")}
         if action in {"settings", "clear-key", "test-provider", "list-models"}:
             role = clean_text(data.get("role"), "角色", 20, True)
@@ -893,11 +1012,15 @@ class Workshop:
                 return self.save_profile(role, data)
             with self.lock:
                 if action == "clear-key":
+                    cleared = dict(self.settings[role], key="", protected_query=False)
+                    cleared["base"] = credentials.public_endpoint(cleared["base"])
+                    cleared.pop("key_unavailable", None)
+                    cleared.pop("query_unavailable", None)
                     with database(self.profile_path) as db:
-                        db.execute("DELETE FROM credentials WHERE role=?", (role,))
-                    self.settings[role]["key"] = ""
-                    self.settings[role].pop("key_unavailable", None)
-                    return self.profile_state(self.settings[role])
+                        db.execute("DELETE FROM credentials WHERE role IN (?,?)", (role, role + ":endpoint"))
+                        self.store_public_profile(db, role, cleared)
+                    self.settings[role] = cleared
+                    return self.profile_state(cleared)
                 profile = dict(self.settings[role])
             result = call_model(profile, role, '连接测试。请按要求返回 JSON，在 body 字段中填写一句简短的确认文字。',
                                 {"task": "确认可以回复。"}, WRITE_SCHEMA, test=True)
@@ -907,17 +1030,11 @@ class Workshop:
         if action == "save-directory":
             directory = clean_text(data.get("directory"), "保存目录", 2000, True)
             self.projects.relocate(project, directory)
-            self.paths = self.projects.paths()
+            self.paths = self.available_paths()
             return {"directory": str(self.paths[project].parent.resolve())}
-        if action == "theme":
-            if type(data.get("night")) is not bool:
-                raise AppError("夜晚模式参数无效。")
-            with database(self.profile_path) as db:
-                db.execute("INSERT OR REPLACE INTO settings VALUES ('night_mode',?)", (json.dumps(data["night"]),))
-            return {}
         if action == "rename-project":
             self.projects.rename(project, data.get("name"))
-            self.paths = self.projects.paths()
+            self.paths = self.available_paths()
             return {"name": self.projects.name(project)}
         if action in {"save-project", "autosave"}:
             if action == "autosave":
@@ -939,13 +1056,18 @@ class Workshop:
             target, snapshot_hash = self.projects.save(project, content, automatic, compare_hash)
             if target is None:
                 return {"skipped": True}
+            if not automatic:
+                with database(self.paths[project]) as db:
+                    db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace',?)",
+                               (json.dumps(content["workspace"], ensure_ascii=False),))
+                    db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace_checked','1')")
             # Upgrade a legacy working filename only after its portable snapshot is safe.
             notice = ""
             if self.paths[project].suffix == ".sqlite3":
                 try:
                     with self.catalog_lock:
                         self.projects.relocate(project, str(target.parent))
-                        self.paths = self.projects.paths()
+                        self.paths = self.available_paths()
                 except (AppError, OSError, sqlite3.Error) as exc:
                     notice = f"项目文件已保存，工作库仍使用原文件名。{exc}"
             if action == "autosave":
@@ -969,6 +1091,7 @@ class Workshop:
             persona = clean_text(data.get("persona"), "评论者人设", 12000)
             with database(self.paths[project]) as db:
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('commentator_persona',?)", (persona,))
+                update_workspace(db, commentator_persona=persona)
             return {"commentator_persona": persona}
         if action == "delete-comment":
             if data.get("confirmed") is not True:
@@ -1032,12 +1155,14 @@ class Workshop:
                 if old_token != self.comment_token(json.loads(get_setting(db, "commentary", "null"))):
                     raise AppError("评论对话已更新，本次结果没有覆盖新内容。")
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('commentary',?)", (json.dumps(comment, ensure_ascii=False),))
+                if action == "comment-reply":
+                    update_workspace(db, comment_reply="")
             return {"commentary": comment, "commentary_token": self.comment_token(comment)}
         if action in {"rules", "style", "review_requirements"}:
             with database(self.paths[project]) as db:
                 db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
                            (action, clean_text(data.get(action), {"rules":"故事规则", "style":"写作风格", "review_requirements":"审稿要求"}[action], 16000 if action == "rules" else 12000)))
-                db.execute("DELETE FROM settings WHERE key='workspace'")
+                update_workspace(db, **{action:get_setting(db, action)})
             return {}
         if action in {"chat-clear", "chat-preview", "chat-versions"}:
             with database(self.paths[project]) as db:
@@ -1084,7 +1209,14 @@ class Workshop:
                 db.execute("BEGIN IMMEDIATE")
                 chapter(db, number)
                 if action == "move-chapter":
+                    editor = json.loads(get_setting(db, "workspace", "null"))
+                    if editor:
+                        old = {pos:chapter for chapter, pos in chapter_store.positions(db).items()}
+                        refs = {ref:old.get(int(ref)) for ref in re.findall(r"[0-9]+", editor["refs"])}
                     chapter_store.move(db, number, number_arg(data, "target"), False)
+                    if editor:
+                        cards = [dict(number=n, position=pos) for n, pos in chapter_store.positions(db).items()]
+                        update_workspace(db, **rebase_workspace(editor, cards, refs, set()))
                 else:
                     selected = (data.get("versions") or []) if action == "clean-drafts" else None
                     chapter_store.remove(db, number, selected, confirmed_final=data.get("confirmed_final"))
@@ -1288,9 +1420,14 @@ def handler(workshop, token):
             if not post and route == "icon.ico":
                 return self.send_content(200, icon_path().read_bytes(), "image/x-icon")
             project = query.get("project", ["main"])[0]
+            session = {}
+            if not post and route == "state" and query.get("resume") == ["1"]:
+                session = getattr(self.server, "desktop_session", {})
+                if session.get("project") in workshop.paths:
+                    project = session["project"]
             if route == "state" and project not in workshop.paths:
                 project = next(iter(workshop.paths), "")
-            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/pick-project-file", "action/fonts", "action/night-palette", "action/ai-features", "action/startup-intro", "progress"}:
+            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/pick-project-file", "action/fonts", "action/night-palette", "action/theme", "action/ai-features", "action/startup-intro", "progress"}:
                 raise AppError("项目无效。")
             if not post and route == "progress":
                 return self.json_response(200, workshop.progress.get(project, {"stage":"idle", "message":""}))
@@ -1300,7 +1437,16 @@ def handler(workshop, token):
                     selected = int(query["version"][0]) if "version" in query else None
                 except ValueError:
                     raise AppError("章节或版本编号无效。") from None
-                return self.json_response(200, workshop.state(project, chapter_number, selected))
+                result = workshop.state(project, chapter_number, selected, refresh=query.get("refresh") == ["1"])
+                if session:
+                    result["desktop"] = dict(session)
+                    if project and project == session.get("project") and session.get("version"):
+                        with database(workshop.paths[project]) as db:
+                            exists = db.execute("SELECT 1 FROM drafts WHERE chapter=? AND id=?",
+                                                (session.get("chapter"), session["version"])).fetchone()
+                        if not exists:
+                            result["desktop"].pop("version")
+                return self.json_response(200, result)
             if not post and route == "export":
                 fmt = query.get("format", ["md"])[0]
                 with database(workshop.paths[project]) as db:
@@ -1397,18 +1543,22 @@ def set_window_icon():
         pass
 
 
-def main():
-    set_window_icon()
+def main(window=None):
+    if window is None:
+        set_window_icon()
     parser = argparse.ArgumentParser(description="Novel Workshop")
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--no-browser", action="store_true")
+    if window is None:
+        parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     directory = args.data_dir or Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "NovelWorkshop"
     workshop = Workshop(directory)
     token = secrets.token_urlsafe(24)
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler(workshop, token)) as server:
         url = f"http://127.0.0.1:{server.server_port}/{token}/"
+        if window is not None:
+            return window(server, url, directory, icon_path())
         print(f"Novel Workshop {BUILD_VERSION} | DIRECT API | Keep this window open while writing.", flush=True)
         print(url, flush=True)
         if not args.no_browser:

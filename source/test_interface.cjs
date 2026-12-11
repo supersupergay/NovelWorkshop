@@ -36,6 +36,14 @@ async function setAiFeatures(writing,review,comment){
  run(html.split('<script>')[1].split('</script>')[0]);await wait();
  assert(elements.get('local-intro').open);await click('close-local-intro');
  assert(elements.get('ai-none').checked);
+ assert.strictEqual(run('needsExitConfirmation()'),false);
+ for (const field of ['body','chat-input','next-title']) {
+   const original=elements.get(field).value;
+   elements.get(field).value='尚未保存';
+   assert.strictEqual(run('needsExitConfirmation()'),true,field);
+   elements.get(field).value=original;
+ }
+ assert.strictEqual(run('needsExitConfirmation()'),false);
  assert(elements.get('tab-review').hidden && elements.get('tab-chat').hidden && elements.get('open-commentary').hidden);
  await setAiFeatures('write',true,true);
  run('status("上次失败",true)');
