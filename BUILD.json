@@ -1,15 +1,19 @@
 {
-  "version": "2026.12.07.2",
+  "version": "v1.0",
   "architecture": "Windows x64",
   "runtime": "CPython 3.13.5",
-  "executable": "NovelWorkshop_2026.12.07.2.exe",
-  "sha256": "3d58ca1400abdd4856ada9476376923fa79182a3a465a2ffebd35cc52c21b129",
-  "icon": "icon.ico",
+  "executable": "NovelWorkshop_v1.0.exe",
+  "sha256": "f46d2a69184258943891937b8bb3138a4970278d19c3353acb582c471afc45ae",
+  "icon": "source/icon.ico",
   "editable_exports": [
     "docx",
     "txt",
     "md",
     "rtf",
     "html"
-  ]
+  ],
+  "webview2_runtime": "system",
+  "webview2_sdk": "1.0.2903.40",
+  "compiler": "Zig 0.13.0",
+  "launcher": "PyInstaller 6.14.2 runw.exe"
 }

@@ -19,7 +19,7 @@ namespace {
 constexpr UINT StartupFailed = WM_APP + 1;
 constexpr UINT CloseChecked = WM_APP + 2;
 constexpr UINT_PTR CloseTimer = 1;
-constexpr wchar_t Title[] = L"长篇工坊 · 桌面测试版 R4";
+constexpr wchar_t Title[] = L"长篇工坊 v1.0";
 struct Placement {
     RECT normal;
     BOOL maximized;
