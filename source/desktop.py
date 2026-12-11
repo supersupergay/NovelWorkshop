@@ -58,7 +58,7 @@ def save_session(path, session, bounds):
 
 
 def report_error(message):
-    ctypes.windll.user32.MessageBoxW(None, message, "长篇工坊 · 桌面测试版", 0x10)
+    ctypes.windll.user32.MessageBoxW(None, message, "长篇工坊 v1.0", 0x10)
 
 
 def run_window(server, url, directory, icon):

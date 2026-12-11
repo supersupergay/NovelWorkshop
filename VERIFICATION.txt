@@ -1,5 +1,6 @@
-长篇工坊 2026.12.07.2 验证记录
+长篇工坊 v1.0 · Windows x64 桌面版
 
-源码版通过前后端联动与 Chromium 回归。本地 Windows x64 EXE 通过结构、图标、运行库、源码与字节码校验，以及打包入口冒烟检查。
-正式发布包使用 GitHub Actions 在 Windows x64 上构建并通过 Edge 回归的 EXE。发布包内的 BUILD.json 与 VERIFICATION.txt 记录对应提交、构建链接与实测结果。
-回归测试使用模拟模型。
+本地构建已通过 GUI 入口、通用控件 v6 清单、图标、WebView2 加载器、源码和字节码一致性检查。Linux 环境通过 105 项 Python 测试，另有 2 项 Windows 专用测试。Node 页面联动与 Chromium 回归通过。
+
+GitHub Actions 的 Windows application regression 工作流分别检查桌面版和浏览器版。桌面版检查两次启动、工作区和窗口位置恢复及正常退出。发布包内的验证记录附有对应运行链接。
+模型测试使用模拟服务，未调用真实模型。

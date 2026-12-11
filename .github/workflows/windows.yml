@@ -42,3 +42,55 @@ jobs:
         with:
           name: windows-verified
           path: build/
+
+  desktop-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13.5"
+      - name: Build and verify standalone WebView2 application
+        run: |
+          curl -fsSL --retry 3 https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip -o embed.zip
+          curl -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg -o web.nupkg
+          python -m pip download --platform win_amd64 --no-deps --only-binary=:all: pyinstaller==6.14.2
+          echo 'ziglang==0.13.0 --hash=sha256:3ce0c9f16547e5d61b32e0d226926e9a2552ef4b91fccf7ab5ea1a623a77824b' > zig.txt
+          python -m pip install --require-hashes --only-binary=:all: -r zig.txt
+          zig=$(python -c "import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).with_name('zig'))")
+          python source/build_desktop.py embed.zip pyinstaller-*-win_amd64.whl web.nupkg build/NovelWorkshop.exe --zig "$zig"
+          python source/verify_release.py build/NovelWorkshop.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-x64
+          path: build/NovelWorkshop.exe
+          if-no-files-found: error
+
+  desktop-windows:
+    needs: desktop-build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13.5"
+      - uses: actions/download-artifact@v7
+        with:
+          name: desktop-x64
+          path: build
+      - name: Ensure Microsoft WebView2 runtime is present
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe")) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile runtime.exe
+            $sig = Get-AuthenticodeSignature .\runtime.exe
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') { throw 'Invalid Microsoft signature' }
+            $install = Start-Process .\runtime.exe -ArgumentList '/silent','/install' -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "WebView2 install failed: $($install.ExitCode)" }
+          }
+      - name: Launch desktop EXE and check WebView2 session recovery
+        run: python source/desktop_smoke.py build/NovelWorkshop.exe
