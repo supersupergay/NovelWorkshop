@@ -1,0 +1,64 @@
+name: Upload verified v1.0 asset
+on:
+  push:
+    branches: [automation/upload-v1.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: f3ce8fac22667e6f0f38f9cf120a44ea682c1276
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.5'
+      - uses: actions/download-artifact@v7
+        with:
+          name: desktop-x64
+          path: verified
+          run-id: 48897807390
+          github-token: ${{ github.token }}
+      - name: Reconstruct the exact archive from verified files
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
+          import hashlib, sys
+          sys.path.insert(0,'source')
+          from build_windows import read_archive
+          exe=Path('verified/NovelWorkshop.exe')
+          embedded={n:content for n,kind,content in read_archive(exe)[1]}
+          manifest=[('NovelWorkshop_v1.0.exe', (2026, 12, 12, 7, 24, 42), 2172649472, 'f46d2a69184258943891937b8bb3138a4970278d19c3353acb582c471afc45ae'), ('使用说明.txt', (2026, 12, 12, 7, 30, 46), 25165824, 'd8eeff5fae919948a62a54305973ccf1eade5beb24b7aea5fa2e31b6189b9d09'), ('CODE_OF_CONDUCT.md', (2026, 12, 12, 5, 30, 20), 2172649472, 'bc2f743e80dbffb734dc627133b312f0e3329f270b8843806f728ffcedf5f37e'), ('CPython-LICENSE.txt', (2026, 12, 2, 1, 26, 40), 2172649472, '62bec384df47b0328307db41455ff6ea2559e5546b394ac69148561b21703120'), ('CreateShortcut.vbs', (2026, 12, 12, 7, 30, 46), 2172649472, '50113bade977740e827366e5382c1b2abcb6f8a05bac6d56cd8b33507f0e86b2'), ('LICENSE', (2026, 12, 2, 1, 26, 40), 2172649472, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'), ('PyInstaller-COPYING.txt', (2026, 12, 2, 1, 26, 40), 2172649472, '0598064c7d2718e38d7914a7d08343b2fa008e3bea9ebba2aa7a6ffa5900dd64'), ('README.md', (2026, 12, 12, 7, 30, 46), 2172649472, '8e0e68d1cff066e11db7584abff5c1441f98d0fb1781ec2f772c29c1cf65eb68'), ('novelworkshop-donate.png', (2026, 12, 2, 1, 26, 40), 2172649472, 'f774ec638960ab2637e0ec357c30fd1eacfeabd4b4578661487139454283f432'), ('source/DESKTOP.md', (2026, 12, 12, 7, 30, 46), 2172649472, 'c6f9fd1a5180789e795e867b175218e1aba99b0ad1d8924ab50d26488ba7edc8'), ('source/README.md', (2026, 12, 12, 6, 52, 32), 2172649472, 'cbaa1ccb48ffcca46308adf0e7aecf3be226a292e80ab06a5c163689570e14f0'), ('source/app.js', (2026, 12, 12, 6, 45, 24), 2172649472, 'aff02e1c33539c8eea984bfc68edf46f00be078c48c202e2dcabe62b77f83a8e'), ('source/browser_smoke.py', (2026, 12, 12, 6, 43, 40), 2172649472, '921b5f4cc6eb7bd0bced063cef06c9310565651f193c559d98b16cb197e5ef57'), ('source/build_desktop.py', (2026, 12, 12, 5, 37, 52), 2172649472, '2d7662a95023b749a0cc730207466a2076f33e2f27d202ddb43fdbb47f8cd1f1'), ('source/build_windows.py', (2026, 12, 12, 6, 2, 30), 2172649472, '0bf2ba4393adf25ba7fff02d7d1c88960de814a55a583ecd77a4e91404daec0d'), ('source/chapters.py', (2026, 12, 12, 5, 30, 20), 2172649472, '095dbb3cff816b90939b0b06c9bac2b51cede45e41e50f9aa60d01044189e39b'), ('source/chat.js', (2026, 12, 12, 5, 30, 20), 2172649472, '044faf067ab093b77fe4d7e836836b068d849c42e3a12288e6cb381d6e9cb494'), ('source/core.js', (2026, 12, 12, 7, 30, 46), 2172649472, '927f490cae8a82aaadf4bd814f547f59e4a2885e443a6772769bf6c0bc63dd57'), ('source/credentials.py', (2026, 12, 12, 6, 42, 22), 2172649472, 'f056d9f837e7f32ecc9e0e43e952fdf99a25aa8f619616416363f6f8c157cb6f'), ('source/desktop.cpp', (2026, 12, 12, 7, 30, 46), 2172649472, '408f131bb83b121b4cc4c4da2477ddc79ac49eb2967b977418053ea027ca5767'), ('source/desktop.manifest', (2026, 12, 12, 6, 2, 28), 2172649472, 'ab63ef9e795f0bf675ef6af3937c8351d423f47d4a80a3b36baf3ec635454229'), ('source/desktop.py', (2026, 12, 12, 7, 30, 46), 2172649472, '6c5c31c7f33759037f35a1455722266eb86cb971430bce5c1daef3a173f19e18'), ('source/desktop_smoke.py', (2026, 12, 12, 7, 30, 46), 2172649472, '9e409806c6dd10f0afcd77c732fa04c031d87c365547af52592aa82f456bd7c2'), ('source/exports.py', (2026, 12, 12, 5, 30, 20), 2172649472, 'ef518f92e59ab1b5bbce2b98a1bd336c5b5d97fcc4451cd03f028fa13a734084'), ('source/icon.ico', (2026, 12, 2, 1, 26, 40), 2172649472, '4260a38bd3848271d8d9e858968ab43622ae79812d225f805c7b9d4132c741a4'), ('source/interface.html', (2026, 12, 12, 7, 30, 46), 2172649472, 'e3d9a3bcc3c2acd62d8876ddef92e0e270845e88c7644b8a01296ac45d4addea'), ('source/novel.py', (2026, 12, 12, 7, 30, 46), 2172649472, '5a198d049c63636858e3c512f2e2abc90bdf53d75814836fa8bbcc5eab3286a9'), ('source/page.py', (2026, 12, 12, 5, 30, 20), 2172649472, '8d15ec82f86aace50816f2cf8c1b102b6ba17631798b542fdd858b81c1ba66e9'), ('source/pe_icon.py', (2026, 12, 12, 6, 2, 30), 2172649472, 'bc67ee26142382351a3701d0660e20b7ccfb029aa00852b082ad5ac85f91ed65'), ('source/profiles.js', (2026, 12, 12, 6, 42, 22), 2172649472, '7a5255386e1052a81aceef9183cfcc4097c1cc1f3fdb056923c2b69dac895907'), ('source/projects.py', (2026, 12, 12, 6, 44, 30), 2172649472, 'e90b407bc84e9416f3c213ba93d1ba1561ee7438d70f95f38a7cdab885eb3186'), ('source/providers.py', (2026, 12, 12, 6, 42, 22), 2172649472, 'e20d62a88028ced80e2860952df03afd8b941ee524eb468b7c36f324438722da'), ('source/quotes.js', (2026, 12, 12, 5, 30, 20), 2172649472, 'aac023c1e1e20711415970c6ca476af92817b002d6dd8c5202178272481f6137'), ('source/style.css', (2026, 12, 12, 5, 30, 20), 2172649472, '44c3fa572f3d1992804068e70b13566529a3c677c9567538ae8097408bcc0170'), ('source/test_desktop.py', (2026, 12, 12, 6, 22, 12), 2172649472, 'a84187707eda50930115b02fca45e5f92a2b0d76cc1b0ce31d108ab6f89cff71'), ('source/test_desktop_recovery.py', (2026, 12, 12, 6, 45, 24), 2172649472, 'cd18a2bca7829e07b1d74df4641d1fa12b23d4db9b548e53a2b7199320253b3a'), ('source/test_interface.cjs', (2026, 12, 12, 5, 34, 30), 2172649472, '68a6cc1a513d81e3ccda2bee5e525e44fb804c833f95ad3f630dbaa19e96ea07'), ('source/test_management_features.py', (2026, 12, 12, 5, 30, 20), 2172649472, 'ad52257dd72ed174af8b9763612e215ac6e19bb71f732a3088726230f4c9593e'), ('source/test_revision_features.py', (2026, 12, 12, 5, 30, 20), 2172649472, '760b2b1a9f71bc2abd4a0335a156da62bf6cba45a89b3f1bc384b1eff1170b07'), ('source/test_support.py', (2026, 12, 12, 5, 30, 20), 2172649472, 'ebe6a18aec83b23ce2dfca3beafb48e05a9a9ecac80441193b87320c13d8daad'), ('source/test_updates.py', (2026, 12, 12, 5, 30, 20), 2172649472, '272c0826ab14246f12920719df07236f725ef6a84f359561803b82a1c50fcf0d'), ('source/test_workflow_regressions.py', (2026, 12, 12, 5, 30, 20), 2172649472, 'd1c4536b0a4cdc25bf53bef17566703bd642d3d2dbc655e09ea78813484d4225'), ('source/test_workshop.py', (2026, 12, 12, 5, 30, 20), 2172649472, '99b205f61bd312d30f81c0989b6b32d6a52e5bb9752a61b47b73bf4abae1c484'), ('source/test_writer_chat.py', (2026, 12, 12, 5, 30, 20), 2172649472, '0b0c7991a0ec8860401effb58f66bd1c0309c4c8af917b6e5c102342fc8ccf2e'), ('source/verify_release.py', (2026, 12, 12, 7, 30, 46), 2172649472, '330f840ab0b74fbf08cb39376b32020966fb8c60dca57451f5d337feff8e8c4f'), ('source/writer_chat.py', (2026, 12, 12, 5, 30, 20), 2172649472, 'c459cdce5569ffe0104baeb5be288a7f7fa2898b5b3b6500d3b9ee73b2e1e467'), ('BUILD.json', (2026, 12, 12, 7, 30, 46), 25165824, '4d89d1df3f0c25873f6a6e8b5666999151ca2f5993c8f4984471f096016f17bf'), ('VERIFICATION.txt', (2026, 12, 12, 7, 30, 46), 25165824, 'b8ba9f74d483b7105dfe43c94e6501967336ef5666b596ab9b0d76b67eeab8bb'), ('WebView2-LICENSE.txt', (2026, 12, 12, 7, 30, 46), 25165824, '0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55'), ('WebView2-NOTICE.txt', (2026, 12, 12, 7, 30, 46), 25165824, '106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90')]
+          metadata={'BUILD.json': '{\n  "version": "v1.0",\n  "architecture": "Windows x64",\n  "runtime": "CPython 3.13.5",\n  "executable": "NovelWorkshop_v1.0.exe",\n  "sha256": "f46d2a69184258943891937b8bb3138a4970278d19c3353acb582c471afc45ae",\n  "icon": "source/icon.ico",\n  "editable_exports": [\n    "docx",\n    "txt",\n    "md",\n    "rtf",\n    "html"\n  ],\n  "webview2_runtime": "system",\n  "webview2_sdk": "1.0.2903.40",\n  "compiler": "Zig 0.13.0",\n  "launcher": "PyInstaller 6.14.2 runw.exe",\n  "commit": "f3ce8fac22667e6f0f38f9cf120a44ea682c1276",\n  "verified_head": "3dfb23e94494a9b6e9facafcf360d20d6a7255af",\n  "verification": "https://github.com/supersupergay/NovelWorkshop/actions/runs/48897807390",\n  "native_windows_tested": true,\n  "live_provider_tested": false\n}\n', 'VERIFICATION.txt': '\ufeff长篇工坊 v1.0 · Windows x64 桌面版\n\n本地构建已通过 GUI 入口、通用控件 v6 清单、图标、WebView2 加载器、源码和字节码一致性检查。Linux 环境通过 105 项 Python 测试，另有 2 项 Windows 专用测试。Node 页面联动与 Chromium 回归通过。\n\nGitHub Actions 的 Windows application regression 工作流分别检查桌面版和浏览器版。桌面版检查两次启动、工作区和窗口位置恢复及正常退出。发布包内的验证记录附有对应运行链接。\n模型测试使用模拟服务，未调用真实模型。\n\nWindows x64 回归通过。原生 WebView2 桌面程序完成两次启动，项目、章节、窗口位置及尺寸恢复和正常退出均通过。另通过 Python 测试、Node 页面联动与浏览器版 Edge 回归。\n验证记录  https://github.com/supersupergay/NovelWorkshop/actions/runs/48897807390\n验证分支提交  3dfb23e94494a9b6e9facafcf360d20d6a7255af\n发布提交  f3ce8fac22667e6f0f38f9cf120a44ea682c1276\nEXE SHA-256  f46d2a69184258943891937b8bb3138a4970278d19c3353acb582c471afc45ae\n', '使用说明.txt': '\ufeff长篇工坊 v1.0 · Windows x64\n\n请先关闭旧版本，将压缩包完整解压后双击 NovelWorkshop_v1.0.exe。\n已有项目沿用本机数据目录。升级前建议备份 .novelproj 文件。\n若电脑缺少 WebView2，请安装微软 Evergreen Runtime x64。\nhttps://developer.microsoft.com/microsoft-edge/webview2/#download-section\n\n首次使用默认关闭 AI。新建项目后，填写并保存章节卡即可写作。\n在正文中按 Ctrl+S 保存新版本，在项目菜单选择「保存项目到本地」备份整个项目。\n如需 AI，请在「设置 → AI 功能」选择，再到「模型与 API」配置对应角色。\n使用远程服务时，相关稿件内容会发送到你指定的服务商。\n\n更多说明见 README.md。source 文件夹包含源码、构建脚本、测试和恢复说明。\n'}
+          archive=Path('NovelWorkshop_v1.0_Windows_x64.zip')
+
+          with ZipFile(archive,'w') as z:
+              for name,stamp,mode,checksum in manifest:
+                  if name.endswith('.exe'):
+                      data=exe.read_bytes()
+                  elif name in metadata:
+                      data=metadata[name].encode()
+                  elif name.startswith('WebView2-'):
+                      data=embedded[name]
+                  else:
+                      data=Path(name).read_bytes()
+                  assert hashlib.sha256(data).hexdigest()==checksum,name
+                  info=ZipInfo(name,stamp)
+                  info.external_attr=mode
+                  z.writestr(info,data,compress_type=ZIP_DEFLATED,compresslevel=9)
+          digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+          print('Archive SHA-256:',digest)
+          assert digest=='8b79ce6c9b3a430f1b028f8e83687f0a86dfd8e0668d93c2629509d9a322dcc3'
+          PY
+      - name: Upload only to matching draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/478982261" --jq '.draft and .tag_name == "v1.0" and .target_commitish == "f3ce8fac22667e6f0f38f9cf120a44ea682c1276" and (.assets|length)==0')
+          test "$draft" = true
+          gh release upload v1.0 NovelWorkshop_v1.0_Windows_x64.zip --repo "$GITHUB_REPOSITORY"
