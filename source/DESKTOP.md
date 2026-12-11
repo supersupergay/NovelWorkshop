@@ -49,4 +49,4 @@ python -m unittest discover -s source -p "test_*.py"
 node source/test_interface.cjs
 ```
 
-编辑器的功能说明见同目录 README.md。该文档中浏览器版的启动和打包方式适用于原版。桌面版使用上面的构建命令。验证范围见压缩包根目录的 VERIFICATION.txt。
+源码运行和测试见[开发说明](README.md)。验证范围见压缩包根目录的 VERIFICATION.txt。
