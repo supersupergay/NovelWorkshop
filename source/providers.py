@@ -121,6 +121,8 @@ def public_presets():
 
 def validate_destination(profile):
     """Named cloud presets cannot accidentally send their key to another host."""
+    if profile.get("query_unavailable"):
+        raise AppError("请重新填写包含鉴权参数的完整 API 地址。")
     provider = PROVIDERS[profile["provider"]]
     if profile["provider"] == "custom_endpoint":
         normalize_endpoint(profile["base"])

@@ -146,6 +146,8 @@ def basis(value):
     text(value["rules"], 16000)
     text(value.get("writing_style", ""), 12000)
     text(value.get("review_requirements", ""), 12000)
+    if not isinstance(value["card"], dict):
+        raise ValueError("invalid basis card")
     text(value["card"].get("pacing", ""), 6000)
     if value["previous"] is not None:
         integer(value["previous"])
@@ -389,6 +391,8 @@ class ProjectStore:
             if not db.execute("SELECT 1 FROM metadata WHERE key='initialized'").fetchone():
                 legacy = directory / "novel.sqlite3"
                 path = legacy if legacy.exists() else self.new_database("我的小说", "main")
+                if path != legacy:
+                    self.initialize(path)
                 db.execute("INSERT INTO projects(id,name,filename) VALUES ('main','我的小说',?)",
                            (str(path.relative_to(directory)),))
                 db.execute("INSERT INTO metadata VALUES ('initialized')")
@@ -502,28 +506,31 @@ class ProjectStore:
                            (str(source), identifier, digest, save_back))
             db.execute("INSERT INTO projects(id,name,filename) VALUES (?,?,?)", (identifier, name, str(filename)))
 
-    def use_working_database(self, name, existing, opened_snapshot):
+    @staticmethod
+    def check_database(path, full=False):
         schema = {
             "chapters": {"number", "title", "goal", "tags", "refs", "canon"},
             "drafts": {"id", "chapter", "body", "notes", "report", "approved", "created"},
             "settings": {"key", "value"},
         }
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            for table, fields in schema.items():
+                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                if not fields <= columns:
+                    raise AppError("同名文件不是长篇工坊工作数据库，请移走它后再读取项目。")
+            if full and db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise AppError("同名工作数据库未通过完整性检查，请核对文件后重试。")
+
+    def use_working_database(self, name, existing, opened_snapshot):
         try:
             for identifier, path in self.paths().items():
                 if path.is_file() and path.samefile(existing):
+                    self.check_database(existing, full=True)
                     return identifier, True
             name = self.valid_name(name)
             identifier = uuid.uuid4().hex
-            # Inspect the candidate without creating or modifying the database.
-            with closing(sqlite3.connect(existing.as_uri() + "?mode=ro", uri=True)) as db:
-                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-                for table, fields in schema.items():
-                    columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-                    if table not in tables or not fields <= columns:
-                        raise AppError("同名文件不是长篇工坊工作数据库，请移走它后再读取项目。")
-                if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                    raise AppError("同名工作数据库未通过完整性检查，请核对文件后重试。")
-            self.initialize(existing)
+            self.check_database(existing, full=True)
+            self.initialize(existing, create=False)
             self.register_project(name, identifier, existing, opened_snapshot)
         except sqlite3.Error:
             raise AppError("无法读取或使用同名工作数据库，请检查文件是否完好且目录可写。") from None
@@ -531,10 +538,8 @@ class ProjectStore:
             raise AppError("无法使用同名工作数据库，请检查源文件所在目录的权限。") from None
         return identifier, False
 
-    def open_snapshot(self, filename):
-        source = Path(filename)
-        if not source.is_absolute() or source.suffix.lower() not in {".novelproj", ".json"}:
-            raise AppError("请选择 .novelproj 或 .json 项目文件，或填写文件的完整路径。")
+    @staticmethod
+    def read_snapshot(source):
         try:
             source = source.resolve(strict=True)
             if not source.is_file() or source.suffix.lower() not in {".novelproj", ".json"}:
@@ -550,6 +555,25 @@ class ProjectStore:
         except (ValueError, RecursionError):
             raise AppError("无法读取项目文件，请选择长篇工坊保存的项目文件。") from None
         digest = hashlib.sha256(raw).hexdigest()
+        return source, content, digest
+
+    def manual_snapshot(self, identifier):
+        with connection(self.catalog) as db:
+            saved = db.execute("""SELECT path FROM saved_files WHERE project=? AND kind='manual'
+                                  ORDER BY created DESC LIMIT 1""", (identifier,)).fetchone()
+            opened = db.execute("SELECT path,sha256 FROM opened_snapshots WHERE project=? AND save_back=1",
+                                (identifier,)).fetchone()
+        if not saved and not opened:
+            return None
+        _, content, digest = self.read_snapshot(Path((saved or opened)[0]))
+        if (saved and content.get("project_id") == identifier) or (not saved and opened[1] == digest):
+            return content
+
+    def open_snapshot(self, filename):
+        source = Path(filename)
+        if not source.is_absolute() or source.suffix.lower() not in {".novelproj", ".json"}:
+            raise AppError("请选择 .novelproj 或 .json 项目文件，或填写文件的完整路径。")
+        source, content, digest = self.read_snapshot(source)
         with connection(self.catalog) as db:
             opened = db.execute("""SELECT p.id,s.sha256 FROM opened_snapshots s JOIN projects p ON p.id=s.project
                                    WHERE s.path=? AND p.deleted=0""", (str(source),)).fetchone()
@@ -561,6 +585,7 @@ class ProjectStore:
                 raise AppError("源项目文件已被外部修改。请先备份当前工作项目，再将此文件另存到其他位置后读取。")
             if not self.paths()[identifier].is_file():
                 raise AppError("找不到此项目的工作数据库，请检查原保存目录是否可用。")
+            self.check_database(self.paths()[identifier])
             return identifier, True, False
 
         # Automatically named recovery files and legacy JSON stay available as recovery points.
@@ -640,6 +665,20 @@ class ProjectStore:
                 db = stack.enter_context(connection(self.catalog))
                 db.execute("BEGIN IMMEDIATE")
                 self.valid_name(name, identifier)
+                opened = db.execute("SELECT path,sha256 FROM opened_snapshots WHERE project=? AND save_back=1",
+                                    (identifier,)).fetchone()
+                if opened:
+                    old = Path(opened[0])
+                    new = old.with_name(name + ".novelproj")
+                    if old.name != new.name and old.parent == source.parent:
+                        if os.path.lexists(new) and new != old:
+                            raise AppError("新名称对应的项目文件已存在，请换一个名称，避免覆盖。")
+                        if os.path.lexists(old):
+                            self.check_opened_file(old, opened[1])
+                            moves.append((old, new))
+                            db.execute("UPDATE opened_snapshots SET path=? WHERE project=?", (str(new), identifier))
+                        else:
+                            db.execute("DELETE FROM opened_snapshots WHERE project=?", (identifier,))
                 rows = db.execute("SELECT path,kind,stamp FROM saved_files WHERE project=?", (identifier,)).fetchall()
                 for old, kind, stamp in rows:
                     old = Path(old)
@@ -681,6 +720,14 @@ class ProjectStore:
         # import uses the snapshot's recorded name, never changes its text.
 
     @staticmethod
+    def check_opened_file(path, digest):
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_PROJECT_BYTES:
+            raise AppError("源项目文件已被替换，请改用其他保存目录。")
+        with path.open("rb") as stream:
+            if hashlib.sha256(stream.read(MAX_PROJECT_BYTES + 1)).hexdigest() != digest:
+                raise AppError("源项目文件已被外部修改，请改用其他保存目录。")
+
+    @staticmethod
     def owned(path, identifier):
         try:
             if path.is_symlink() or path.stat().st_size > MAX_PROJECT_BYTES:
@@ -702,7 +749,7 @@ class ProjectStore:
                 opened = None if automatic else db.execute(
                     "SELECT path,sha256,save_back FROM opened_snapshots WHERE project=?",
                     (identifier,)).fetchone()
-                if opened and opened[2] and Path(opened[0]).parent == directory:
+                if opened and opened[2] and Path(opened[0]) == target:
                     target = Path(opened[0])
                 else:
                     if opened and target == Path(opened[0]):
@@ -716,8 +763,12 @@ class ProjectStore:
                     encoder = json.JSONEncoder(ensure_ascii=False, indent=None if automatic else 2,
                                                separators=(",", ":") if automatic else None)
                     digest = hashlib.sha256() if automatic or opened else None
+                    size = 0
                     for chunk in encoder.iterencode(content):
                         encoded = chunk.encode("utf-8")
+                        size += len(encoded)
+                        if size > MAX_PROJECT_BYTES:
+                            raise AppError("项目文件超过 128 MiB，保存已取消。请先备份工作数据库，再整理历史稿件。")
                         stream.write(encoded)
                         if digest:
                             digest.update(encoded)
@@ -730,22 +781,8 @@ class ProjectStore:
                                 return None, snapshot_hash
                     stream.flush()
                     os.fsync(stream.fileno())
-                if automatic:
-                    # Prune only registered, still-owned snapshots, after the
-                    # new snapshot has been fully written and fsynced. Keep the
-                    # newest old snapshot until the atomic install succeeds.
-                    old = db.execute("SELECT path FROM saved_files WHERE project=? AND kind='auto' ORDER BY created DESC, stamp DESC", (identifier,)).fetchall()[1:]
-                    for (filename,) in old:
-                        path = Path(filename)
-                        if self.owned(path, identifier):
-                            path.unlink()
-                        db.execute("DELETE FROM saved_files WHERE path=?", (filename,))
                 if opened and os.path.lexists(target):
-                    if target.is_symlink() or not target.is_file() or target.stat().st_size > MAX_PROJECT_BYTES:
-                        raise AppError("源项目文件已被替换，请改用其他保存目录。")
-                    with target.open("rb") as stream:
-                        if hashlib.sha256(stream.read(MAX_PROJECT_BYTES + 1)).hexdigest() != opened[1]:
-                            raise AppError("源项目文件已被外部修改，请改用其他保存目录。")
+                    self.check_opened_file(target, opened[1])
                 os.replace(temporary, target)
                 if opened:
                     db.execute("UPDATE opened_snapshots SET sha256=? WHERE path=?", (snapshot_hash, str(target)))
@@ -755,4 +792,22 @@ class ProjectStore:
             raise AppError("项目保存或自动保存清理失败，请检查目录权限和剩余空间。") from None
         finally:
             temporary.unlink(missing_ok=True)
+        if automatic:
+            self.prune_snapshots(identifier)
         return target, snapshot_hash
+
+    def prune_snapshots(self, identifier):
+        # Install and commit the replacement before touching either recovery point.
+        try:
+            with connection(self.catalog) as db:
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("""SELECT path FROM saved_files WHERE project=? AND kind='auto'
+                                    ORDER BY created DESC, stamp DESC LIMIT -1 OFFSET 2""", (identifier,))
+                for (filename,) in old.fetchall():
+                    path = Path(filename)
+                    if self.owned(path, identifier):
+                        path.unlink(missing_ok=True)
+                    db.execute("DELETE FROM saved_files WHERE path=?", (filename,))
+        except (OSError, sqlite3.Error):
+            # Keep the registration for a later retry if another program holds the file.
+            return

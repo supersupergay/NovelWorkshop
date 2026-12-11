@@ -2,7 +2,11 @@
 
 Windows x64 本地小说工作台。默认可离线写作，启用 AI 后可为创作助手、审稿和定稿评论分别配置服务商和模型。
 
-## 开始使用
+## Windows 桌面测试版
+
+桌面测试包请双击 `NovelWorkshop_Desktop_Test_x64.exe`。系统 WebView2 要求和源码构建步骤见[桌面版说明](DESKTOP.md)。
+
+## 浏览器版开始使用
 
 1. 关闭旧版的程序窗口与网页，将压缩包完整解压到一个文件夹。
 2. 双击 `NovelWorkshop_2026.12.07.2.exe`，保留启动窗口。程序内含 Python 和 SQLite，无需另装 Python。

@@ -79,7 +79,7 @@ function updateButtons() {
   paintCommentChecklist();
 }
 async function request(path, data, params = {}) {
-  const query = new URLSearchParams({...params, project});
+  const query = new URLSearchParams({project, ...params});
   const config = data === undefined ? {} :
     {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)};
   const response = await fetch(path + "?" + query, config);
@@ -96,22 +96,25 @@ function closeStreamPreview() {
 }
 $("stream-close").onclick = closeStreamPreview;
 async function action(name, data) {
+  if (!displayedLocation || displayedLocation.project !== project)
+    throw Error("项目尚未加载完成，请刷新后重试。");
+  const owner = {project, chapter:active};
+  const payload = {...data, layout:state.layout};
   if (name !== "ai-features") {
     const pending = preferenceWrites.get("ai_features");
     if (pending) await pending.done;
   }
-  const payload = {...data, layout:state.layout};
   if (!["generate","revise","selection","comment","comment-reply"].includes(name) || !$("stream-enable").checked)
-    return request("action/" + name, payload);
+    return request("action/" + name, payload, {project:owner.project});
   const id = globalThis.crypto?.randomUUID?.() ?? (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
   liveStream = id;
-  streamOwner = {project, chapter:active};
+  streamOwner = owner;
   $("stream-text").textContent = "";
   $("stream-preview").hidden = false;
   $("stream-panel").open = true;
   $("stream-cancel").disabled = true;
   try {
-    const response = await fetch("action/" + name + "?" + new URLSearchParams({project}), {
+    const response = await fetch("action/" + name + "?" + new URLSearchParams({project:owner.project}), {
       method:"POST", headers:{"Content-Type":"application/json", Accept:"text/event-stream"},
       body:JSON.stringify({...payload, stream_id:id})
     });
@@ -178,21 +181,56 @@ async function task(working, operation) {
     void autosaveTick();
   }
 }
-async function load(number = null, version = null, start = false) {
-  let workspace = null;
+let displayedLocation = null;
+function restoreDesktop(saved) {
+  if (typeof saved.stream === "boolean") $("stream-enable").checked = saved.stream;
+  if (saved.inspector) $("workspace").style.setProperty("--inspector-width", saved.inspector + "px");
+  if (saved.discussion) $("commentary-section").style.setProperty("--discussion-width", saved.discussion + "px");
+}
+function rememberPage(value) {
+  try { sessionStorage.setItem(location.pathname, JSON.stringify(value)); } catch {}
+}
+function previousPage() {
+  try { return JSON.parse(sessionStorage.getItem(location.pathname)); } catch { return null; }
+}
+async function load(number = null, version = null, start = false, target = project) {
+  let workspace = null, saved = null, unavailable = false;
+  const opening = start && !displayedLocation;
+  const page = opening && previousPage();
   if (start) {
-    state = await readState();
-    project = state.project_id ?? project;
+    const initial = await readState({project:page ? page.project : target, ...(opening && !page ? {resume:1} : {})});
+    if (!opening && initial.project_id !== target) throw Error("项目已不可用，请刷新后重试。");
+    target = initial.project_id;
+    number = initial.chapters[0]?.number ?? null;
+    saved = page || initial.desktop;
+    unavailable = Boolean(saved?.project && saved.project !== target);
+    const resume = saved?.project === target && initial.chapters.some(item => item.number === saved.chapter);
+    if (resume) {
+      number = saved.chapter;
+      version = saved.version ?? null;
+    }
+    workspace = initial.workspace;
+    if (workspace && (!resume || (initial.workspace_dirty && !page))) {
+      number = workspace.active;
+      version = workspace.version;
+    }
+  }
+  const params = {project:target};
+  if (number !== null) params.number = number;
+  if (version !== null) params.version = version;
+  if (page) params.refresh = 1;
+  const next = await readState(params);
+  if (next.project_id !== target) throw Error("项目已不可用，请刷新后重试。");
+  // Commit the project and its editor together, only after both reads succeed.
+  state = next;
+  if (target !== project) chapterAction = null;
+  project = target;
+  if (start) {
     paintFonts(state.fonts);
     paintNightPalette(state.night_palette);
     if (state.night_mode !== undefined) setNight(state.night_mode);
-    number = state.chapters[0]?.number ?? null;
-    workspace = state.workspace;
-    if (workspace) { number = workspace.active; version = workspace.version; }
+    if (saved) restoreDesktop(saved);
   }
-  const params = number === null ? {} : {number};
-  if (version !== null) params.version = version;
-  state = await readState(params);
   active = number;
   if (!liveStream && streamOwner && (streamOwner.project !== project || streamOwner.chapter !== active)) {
     closeStreamPreview();
@@ -200,11 +238,18 @@ async function load(number = null, version = null, start = false) {
     streamOwner = null;
   }
   paint();
-  if (workspace) restoreWorkspace(workspace);
+  if (workspace && state.workspace) restoreWorkspace(state.workspace,
+    state.workspace.active === active && state.workspace.version === (draft?.id ?? null));
+  const chapter = state.chapters.find(item => item.number === active);
+  // Follow new revisions on restart unless the reader explicitly chose an older draft.
+  const history = draft && draft.id !== chapter?.latest ? draft.id : null;
+  displayedLocation = {project, chapter:active, version:history};
+  rememberPage(displayedLocation);
   if (start) {
     if ($("project-settings").open) $("project-settings").close();
     switchPanel("body");
   }
+  return unavailable;
 }
 function paint() {
   $("build-version").textContent = state.build_version;
@@ -584,6 +629,7 @@ let chapterAction = null;
 let insertingChapter = false;
 function openChapterMenu(chapter, anchor) {
   chapterAction = chapter;
+  $("move-chapter").disabled = busy;
   const menu = $("chapter-menu"), rect = anchor.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(rect.right + 5, window.innerWidth - 184)) + "px";
   menu.style.top = Math.max(8, Math.min(rect.top, window.innerHeight - 172)) + "px";
@@ -812,7 +858,7 @@ $("theme-toggle").onclick = () => {
   setNight(night);
   try { localStorage.setItem("novel-workshop-theme", night ? "night" : "day"); } catch {}
   // Backend preference survives the random localhost port changing on restart.
-  if (project && !busy) action("theme", {night}).catch(() => {});
+  return savePreference("night_mode", "theme", "night", night, setNight, "显示模式已保存。");
 };
 $("project-rename").onclick = () => {
   $("rename-project-name").value = state.project_name;
@@ -938,21 +984,25 @@ function captureWorkspace() {
   value.comment_reply = $("comment-reply").value;
   return value;
 }
-function restoreWorkspace(value) {
-  if (value.next_plan) {
+function restoreWorkspace(value, sameDraft) {
+  if (value.next_plan && !nextPlans.has(project)) {
     $("next-title").value = value.next_plan.title;
     $("next-goal").value = value.next_plan.goal;
   }
-  if (value.chat_composer?.epoch === conversation().epoch) {
+  if (value.chat_composer?.epoch === conversation().epoch && !composers.has(project)) {
     $("chat-input").value = value.chat_composer.text;
     pendingRefs = value.chat_composer.refs;
     paintPending();
   }
-  for (const key of ["number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "pacing", "review_requirements"])
-    $(key).value = value[key] ?? "";
-  insertingChapter = active === null && value.insert_chapter === true;
-  paintCardStatus();
-  $("override").checked = value.override;
+  for (const key of ["rules", "style", "review_requirements"]) $(key).value = value[key] ?? "";
+  if (sameDraft) {
+    for (const key of ["number", "title", "goal", "tags", "refs", "body", "notes", "instruction"])
+      $(key).value = value[key] ?? "";
+    if (value.pacing !== undefined) $("pacing").value = value.pacing;
+    insertingChapter = active === null && value.insert_chapter === true;
+    paintCardStatus();
+    $("override").checked = value.override;
+  }
   $("commentator-persona").value = value.commentator_persona ?? state.commentator_persona ?? "";
   $("comment-reply").value = value.comment_reply ?? "";
   paintManuscript();
@@ -961,8 +1011,8 @@ $("project-select").onchange = () => {
   const next = $("project-select").value;
   if (!canNavigate()) { $("project-select").value = project; return; }
   task("打开项目……", async () => {
-    project = next;
-    await load(null, null, true);
+    try { await load(null, null, true, next); }
+    finally { $("project-select").value = project; }
     status("已打开项目：" + state.project_name);
   });
 };
@@ -989,9 +1039,8 @@ $("create-project").onclick = () => {
     try { result = await action("new-project", {name,directory}); }
     catch (error) { $("new-project-hint").textContent = error.message; throw error; }
     $("new-project-dialog").close();
-    project = result.project;
     $("project-name").value = $("project-directory").value = "";
-    await load(null, null, true);
+    await load(null, null, true, result.project);
     status("已新建项目：" + state.project_name);
   });
 };
@@ -1061,8 +1110,7 @@ $("project-delete").onclick = () => {
   if (!project || !confirm("删除项目「" + state.project_name + "」？它会从项目列表移除；建议先保存项目文件。")) return;
   task("删除项目……", async () => {
     const result = await action("delete-project", {confirm_name:state.project_name});
-    project = result.project;
-    await load(null, null, true);
+    await load(null, null, true, result.project);
     status("项目已删除。本机仍保留恢复用的数据副本。");
   });
 };
@@ -1095,8 +1143,7 @@ $("project-open").onclick = () => {
     status("读取项目文件……");
     const result = await action("import-project", {path:pathToOpen});
     pathField.value = "";
-    project = result.project;
-    await load(null, null, true);
+    await load(null, null, true, result.project);
     const message = result.used_database ? "已使用同名工作数据库：" : result.already_opened ? "已打开本机项目：" : "已读取项目：";
     status(message + state.project_name + " · " + state.save_directory);
   });
@@ -1188,11 +1235,32 @@ $("local-intro-settings").onclick = () => {
   openSettings();
   $("settings-ai-settings-link").focus();
 };
+function needsExitConfirmation() {
+  return Boolean(hasUnsaved() || busy || preferenceWrites.size || savingProjects.size ||
+    pendingRequests.size || pendingRefs.length ||
+    ($("personalize-dialog").open && $("chat-style").value !== (state.chat_style || "")) ||
+    $("chat-input").value.trim() || $("next-title").value || $("next-goal").value ||
+    [...nextPlans].some(([id, plan]) => id !== project && (plan.title || plan.goal)) ||
+    [...composers].some(([id, composer]) => id !== project && (composer.text.trim() || composer.refs?.length)));
+}
+function desktopCloseState() {
+  if (!displayedLocation) return null;
+  return {...displayedLocation, confirm:needsExitConfirmation(), stream:$("stream-enable").checked,
+    inspector:parseInt($("workspace").style.getPropertyValue("--inspector-width"), 10),
+    discussion:parseInt($("commentary-section").style.getPropertyValue("--discussion-width"), 10)};
+}
+window.addEventListener("pagehide", () => {
+  if (displayedLocation) rememberPage(desktopCloseState());
+});
 window.addEventListener("beforeunload", event => {
-  if (hasUnsaved() || busy || preferenceWrites.size || $("next-title").value || $("next-goal").value) { event.preventDefault(); event.returnValue = ""; }
+  if (needsExitConfirmation()) { event.preventDefault(); event.returnValue = ""; }
 });
 task("正在加载……", async () => {
-  await load(null, null, true);
-  status(project ? (active ? "写作台已就绪。" : "打开章节卡，填写并保存第一章。") : "请新建项目或从本地读取项目。");
+  const unavailable = await load(null, null, true);
+  if (unavailable) {
+    status("上次的项目暂不可用。" + (project ? "已打开「" + state.project_name + "」。" : "请检查原保存目录。"), true);
+  } else {
+    status(project ? (active ? "写作台已就绪。" : "打开章节卡，填写并保存第一章。") : "请新建项目或从本地读取项目。");
+  }
   if ((await action("startup-intro", {})).show) $("local-intro").showModal();
 });
