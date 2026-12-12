@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const BUILD_VERSION = "v1.0";
+const BUILD_VERSION = "v1.1";
 let project = "main", state = {}, active = null, busy = false, draft = null;
 let cardBaseline = "", bodyBaseline = "", rulesBaseline = "", notesBaseline = "";
 let styleBaseline = "", reviewBaseline = "", personaBaseline = "";
@@ -192,10 +192,10 @@ $("chapter-search").oninput = () => {
   for (const row of $("chapters").children) row.hidden = Boolean(row.title) && !row.title.toLowerCase().includes(query);
 };
 
-function bindRightResize(panel, container, handle, property, minimum, spaceForLeft, onResize = () => {}) {
+function bindPanelResize(panel, container, handle, property, minimum, reserved, onResize = () => {}, centered = false) {
   let drag = null;
   function maximum() {
-    return Math.max(minimum, container.clientWidth - spaceForLeft());
+    return Math.max(minimum, container.clientWidth - reserved());
   }
   function resize(width) {
     const next = Math.round(Math.max(minimum, Math.min(width, maximum())));
@@ -214,19 +214,29 @@ function bindRightResize(panel, container, handle, property, minimum, spaceForLe
     handle.setPointerCapture(event.pointerId);
   };
   handle.onpointermove = event => {
-    if (event.pointerId === drag?.id) resize(drag.width + drag.x - event.clientX);
+    if (event.pointerId === drag?.id) resize(drag.width + (event.clientX - drag.x) * (centered ? 2 : -1));
   };
   handle.onlostpointercapture = () => { drag = null; };
   handle.onkeydown = event => {
-    const widths = {ArrowLeft:panel.offsetWidth + 20, ArrowRight:panel.offsetWidth - 20,
+    const step = centered ? 20 : -20;
+    const widths = {ArrowLeft:panel.offsetWidth - step, ArrowRight:panel.offsetWidth + step,
       Home:minimum, End:maximum()};
     if (!Object.hasOwn(widths,event.key)) return;
     event.preventDefault();
     resize(widths[event.key]);
   };
-  if (window.ResizeObserver) new ResizeObserver(updateAria).observe(panel);
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(updateAria);
+    observer.observe(panel);
+    observer.observe(container);
+  }
 }
-bindRightResize($("inspector"), $("workspace"), $("inspector-resize"), "--inspector-width", 250,
+bindPanelResize($("inspector"), $("workspace"), $("inspector-resize"), "--inspector-width", 250,
   () => $("chapter-library").offsetWidth + 270, syncMarks);
-bindRightResize($("commentary-discussion-pane"), $("commentary-section"), $("commentary-resize"),
+bindPanelResize($("commentary-discussion-pane"), $("commentary-section"), $("commentary-resize"),
   "--discussion-width", 250, () => 430);
+bindPanelResize($("commentary-letter"), $("commentary-reading"), $("letter-resize"), "--letter-width", 300, () => {
+  const style = getComputedStyle($("commentary-reading"));
+  return Math.ceil(parseFloat(style.paddingLeft) + parseFloat(style.paddingRight));
+}, undefined, true);
+$("letter-resize").ondblclick = () => $("commentary-reading").style.removeProperty("--letter-width");

@@ -54,6 +54,21 @@ class RevisionFeatureTests(unittest.TestCase):
         old_imported = open_test_snapshot(self.app, old)['project']
         self.assertTrue(self.app.state(old_imported)['auto_review'])
 
+    def test_manual_accept_is_per_project_and_persists_until_unchecked(self):
+        self.assertFalse(self.app.state("main")["manual_accept"])
+        self.action("manual-accept", enabled=True)
+        self.card()
+        self.action("manual", number=1, body="第一稿")
+        self.assertTrue(novel.Workshop(self.path).state("main")["manual_accept"])
+        other = self.app.action("main", "new-project", {"name":"新书", "directory":str(self.path / "新书")})["project"]
+        self.assertFalse(self.app.state(other)["manual_accept"])
+        for invalid in ("false", 0, None):
+            with self.assertRaises(novel.AppError):
+                self.action("manual-accept", enabled=invalid)
+        self.assertTrue(self.app.state("main")["manual_accept"])
+        self.action("manual-accept", enabled=False)
+        self.assertFalse(novel.Workshop(self.path).state("main")["manual_accept"])
+
     def test_generation_and_revision_return_before_any_review_request(self):
         self.card()
         calls=[]
@@ -101,7 +116,7 @@ class RevisionFeatureTests(unittest.TestCase):
         value['extra']='额外输出'
         value.pop('notes')
         value['issues']=[{'kind':'AI 痕迹','severity':'medium','draft_quote':'一段正文','reason':'表达重复','suggestion':'删掉重复表述','source_id':None,'extra':'ignore'}]
-        result=providers.parse_result('以下是审稿报告：\n```json\n'+json.dumps(value)+'\n```',novel.REVIEW_SCHEMA)
+        result=providers.parse_result('以下是审稿报告：\n```json\n'+json.dumps(value)+'\n```',novel.REVIEW_WITH_STYLE_SCHEMA)
         self.assertNotIn('receipt',result)
         self.assertEqual(result['notes'],'')
         self.assertEqual(result['issues'][0]['kind'],'AI痕迹')
@@ -109,20 +124,20 @@ class RevisionFeatureTests(unittest.TestCase):
         self.assertEqual(result['issues'][0]['source_quote'],'')
         for key in ('logic','ai_style','pacing'):
             bad=copy.deepcopy(result);bad.pop(key)
-            with self.assertRaises(novel.AppError):providers.parse_result(json.dumps(bad),novel.REVIEW_SCHEMA)
+            with self.assertRaises(novel.AppError):providers.parse_result(json.dumps(bad),novel.REVIEW_WITH_STYLE_SCHEMA)
             bad[key]=''
-            with self.assertRaises(novel.AppError):providers.parse_result(json.dumps(bad),novel.REVIEW_SCHEMA)
+            with self.assertRaises(novel.AppError):providers.parse_result(json.dumps(bad),novel.REVIEW_WITH_STYLE_SCHEMA)
         valid=json.dumps(result)
         for text in (valid+valid,'{"broken":'+valid, '请提供待审正文'):
-            with self.assertRaises(novel.AppError):providers.parse_result(text,novel.REVIEW_SCHEMA)
+            with self.assertRaises(novel.AppError):providers.parse_result(text,novel.REVIEW_WITH_STYLE_SCHEMA)
 
     def test_structured_missing_text_claim_is_not_accepted_as_review(self):
         value=review_fixture('正文')
         value.update(logic='未提供正文，无法审查',ai_style='请提供待审正文',pacing='正文缺失')
         with self.assertRaisesRegex(novel.AppError,'完整正文'):
-            providers.parse_result(json.dumps(value),novel.REVIEW_SCHEMA)
+            providers.parse_result(json.dumps(value),novel.REVIEW_WITH_STYLE_SCHEMA)
         value.update(logic='没有发现正文内部逻辑错误',ai_style='表达自然',pacing='段落推进自然')
-        self.assertEqual(providers.parse_result(json.dumps(value),novel.REVIEW_SCHEMA)['issues'],[])
+        self.assertEqual(providers.parse_result(json.dumps(value),novel.REVIEW_WITH_STYLE_SCHEMA)['issues'],[])
 
     def test_persona_and_reply_history_are_bound_to_final_manuscript(self):
         initial=self.setup_comment()

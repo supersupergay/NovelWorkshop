@@ -108,8 +108,164 @@ class UpdateTests(unittest.TestCase):
         self.card(pacing='结尾加快')
         self.assertFalse(self.app.state('main', 1)['draft']['current_review'])
 
+    def test_review_scope_follows_project_and_snapshot(self):
+        self.card()
+        v = self.action("manual", number=1, body="正文")["version"]
+        requests = []
+        def review(profile, role, system, payload, schema):
+            requests.append(json.dumps([system, payload, schema], ensure_ascii=False))
+            # Some servers return their old three-field response even in two-field mode.
+            value = review_fixture("正文")
+            value["issues"] = [dict(kind="AI 痕迹", severity="中", draft_quote="正文",
+                                    source_id="", source_quote="", reason="套话", suggestion="精简")]
+            return providers.parse_result(json.dumps(value), schema)
+
+        with patch.object(novel, "call_model", side_effect=review):
+            self.action("review", number=1, version=v)
+            default = self.app.state("main", 1)["draft"]
+            self.assertTrue(default["current_review"])
+            self.assertNotRegex(requests[0], r"AI\s*痕迹|ai_style|三项")
+            self.assertNotIn("ai_style", default["report"])
+            self.assertFalse(default["report"]["issues"])
+            self.action("review_requirements", review_requirements="检查时间线", review_ai_style=True)
+            self.assertFalse(self.app.state("main", 1)["draft"]["current_review"])
+            self.action("review", number=1, version=v)
+            self.assertIn("ai_style", requests[1])
+            self.assertIn("AI痕迹", requests[1])
+            current = self.app.state("main", 1)["draft"]
+            self.assertTrue(current["current_review"])
+            self.assertEqual(current["report"]["issues"][0]["kind"], "AI痕迹")
+            self.assertTrue(current["report"]["ai_style"])
+        self.app = novel.Workshop(self.root / "data")
+        self.assertTrue(self.app.state("main")["review_ai_style"])
+        restored = open_test_snapshot(self.app, self.app.backup("main"))["project"]
+        self.action("review_requirements", review_requirements="检查时间线", review_ai_style=False)
+        self.assertFalse(self.app.state("main", 1)["draft"]["current_review"])
+        self.assertTrue(self.app.state(restored, 1)["draft"]["current_review"])
+        self.assertTrue(self.app.state(restored)["review_ai_style"])
+
+    def test_review_scope_rejects_invalid_choice_and_checks_both_required_fields(self):
+        with self.assertRaises(novel.AppError):
+            self.action("review_requirements", review_requirements="未写入", review_ai_style="false")
+        self.assertEqual(self.app.state("main")["review_requirements"], "")
+        for key in ("logic", "pacing"):
+            value = {"issues":[], "logic":"合理", "pacing":"平稳"}
+            value[key] = ""
+            with self.assertRaises(novel.AppError):
+                providers.parse_result(json.dumps(value), novel.REVIEW_SCHEMA)
+
+    def test_ledger_update_preserves_final_and_invalidates_affected_reviews(self):
+        final = self.final(1)
+        self.action("approve", number=1, version=final, notes="甲"*120+"旧", override=True)
+        self.card(2)
+        v = self.action("manual", number=2, body="次章")["version"]
+        with patch.object(novel, "call_model", return_value=review_fixture("次章")):
+            self.action("review", number=2, version=v)
+        self.assertTrue(self.app.state("main", 2)["draft"]["current_review"])
+        old = self.app.state("main", 1)
+        self.action("approve", number=1, version=final, notes="甲"*120+"新", override=True,
+                    expected_notes=old["draft"]["notes"], expected_canon=final)
+        new = self.app.state("main", 1)
+        self.assertEqual(new["draft"]["notes"], "甲"*120+"新")
+        self.assertEqual(new["draft"]["body"], old["draft"]["body"])
+        self.assertEqual(new["versions"], old["versions"])
+        self.assertEqual(new["chapters"][0]["canon"], final)
+        self.assertFalse(self.app.state("main", 2)["draft"]["current_review"])
+        with self.assertRaisesRegex(novel.AppError, "其他页面"):
+            self.action("approve", number=1, version=final, notes="并发改动", expected_notes=old["draft"]["notes"])
+        reopened = open_test_snapshot(self.app, self.app.backup("main"))["project"]
+        self.assertEqual(self.app.state(reopened, 1)["draft"]["notes"], "甲"*120+"新")
+        self.assertFalse(self.app.state(reopened, 2)["draft"]["current_review"])
+        self.action("manual", number=1, version=final, body="另一个窗口的新正文")
+        with self.assertRaisesRegex(novel.AppError, "其他页面"):
+            self.action("approve", number=1, version=final, override=True,
+                        expected_latest=final, notes="不应覆盖")
+
+    def test_unreviewed_approval_requires_no_override_and_does_not_call_model(self):
+        self.card()
+        v = self.action("manual", number=1, body="天亮了。")["version"]
+        with patch.object(novel, "call_model") as model:
+            self.action("approve", number=1, version=v, override=False, notes="清晨")
+            model.assert_not_called()
+        state = self.app.state("main", 1)
+        self.assertTrue(state["ai_features"]["review"])
+        self.assertEqual(state["chapters"][0]["canon"], v)
+        self.assertIsNone(state["draft"]["report"])
+        self.assertFalse(state["manual_accept"])
+        self.assertEqual(len(state["versions"]), 1)
+
+    def test_ledger_reapproval_checks_missing_issues_stale_and_concurrent_reviews(self):
+        final = self.final(body="天亮了。")
+        def approve(**extra):
+            return self.action("approve", number=1, version=final, notes="修改后的台账", **extra)
+        def read():
+            return self.app.state("main", 1)["draft"]
+        approve(override=False)
+        before = read()
+        self.assertEqual(before["notes"], "修改后的台账")
+        self.assertIsNone(before["report"])
+        issue = dict(kind="节奏", severity="中", draft_quote="天亮了", source_id="",
+                     source_quote="", reason="转折突然", suggestion="补充过渡")
+        with patch.object(novel, "call_model", return_value=review_fixture(before["body"], [issue])):
+            self.action("review", number=1, version=final)
+        with self.assertRaisesRegex(novel.AppError, "仍有问题"):
+            approve()
+        with self.assertRaisesRegex(novel.AppError, "重新核对"):
+            approve(override=True, approval_token=before["approval_token"])
+        with self.assertRaisesRegex(novel.AppError, "重新核对"):
+            approve(override=True, expected_review=False)
+        self.action("review-ai-style", review_ai_style=True)
+        with self.assertRaisesRegex(novel.AppError, "过期"):
+            approve()
+        self.assertEqual(read()["notes"], before["notes"])
+        stale = read()
+        approve(override=True, approval_token=stale["approval_token"])
+        self.assertFalse(read()["current_review"])
+        self.assertEqual(read()["report"], stale["report"])
+        self.assertEqual(read()["body"], before["body"])
+        with self.assertRaisesRegex(novel.AppError, "过期"):
+            approve()
+        self.assertEqual(read()["notes"], "修改后的台账")
+        self.assertEqual(read()["id"], final)
+        self.assertEqual(len(self.app.state("main", 1)["versions"]), 1)
+
+    def test_clean_ledger_update_and_report_bound_to_body(self):
+        final = self.final()
+        with patch.object(novel, "call_model", return_value=review_fixture("正文")):
+            self.action("review", number=1, version=final)
+        self.action("approve", number=1, version=final, notes="新台账")
+        prior = self.app.state("main", 1)
+        self.assertEqual(prior["draft"]["notes"], "新台账")
+        self.assertEqual(len(prior["versions"]), 1)
+        with novel.database(self.app.paths["main"]) as db:
+            db.execute("UPDATE drafts SET body='不匹配的正文' WHERE id=?", (final,))
+        self.assertFalse(self.app.state("main", 1)["draft"]["current_review"])
+        with self.assertRaisesRegex(novel.AppError, "重新核对"):
+            self.action("approve", number=1, version=final, notes="不应通过", override=True,
+                        approval_token=prior["draft"]["approval_token"])
+        with self.assertRaisesRegex(novel.AppError, "过期"):
+            self.action("approve", number=1, version=final, notes="不应通过")
+
+    def test_explicit_override_allows_initial_approval_after_review_expires(self):
+        self.card()
+        v = self.action("manual", number=1, body="街灯亮了。")["version"]
+        with patch.object(novel, "call_model", return_value=review_fixture("街灯亮了。")):
+            self.action("review", number=1, version=v)
+        self.action("rules", rules="故事发生在冬天")
+        for choice in (False, "true", 1):
+            with self.assertRaisesRegex(novel.AppError, "过期"):
+                self.action("approve", number=1, version=v, override=choice)
+        self.assertIsNone(self.app.state("main", 1)["chapters"][0]["canon"])
+        self.action("approve", number=1, version=v, override=True)
+        state = self.app.state("main", 1)
+        self.assertEqual(state["chapters"][0]["canon"], v)
+        self.assertTrue(state["chapters"][0]["stale"])
+        self.assertFalse(state["draft"]["current_review"])
+        self.assertEqual(len(state["versions"]), 1)
+
     def test_internal_evidence_and_style_without_external_reference(self):
         self.card()
+        self.action("review_requirements", review_requirements="", review_ai_style=True)
         text = '他先出门。他又说自己一直没有出门。'
         identifier = self.action('manual', number=1, body=text)['version']
         issues = [dict(kind=kind, severity='中', draft_quote='他先出门。', source_id=source,

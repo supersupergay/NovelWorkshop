@@ -25,26 +25,47 @@ function cardInput() {
 }
 function cardChanged() { return JSON.stringify(cardInput()) !== cardBaseline; }
 function draftChanged() { return $("body").value !== bodyBaseline; }
-function hasUnsavedManuscript() {
-  return cardChanged() || draftChanged() || $("rules").value !== rulesBaseline ||
-    $("style").value !== styleBaseline || $("review_requirements").value !== reviewBaseline ||
-    $("notes").value !== notesBaseline || $("instruction").value.trim() !== "";
+function reviewSettingsChanged() {
+  return $("review_requirements").value !== reviewBaseline;
 }
-function hasUnsaved() {
-  return hasUnsavedManuscript() || $("commentator-persona").value !== personaBaseline || $("comment-reply").value.trim() !== "";
+function unsavedEdits(manuscriptOnly = false) {
+  const edits = [];
+  if (cardBaseline && cardChanged()) {
+    const old = JSON.parse(cardBaseline), now = cardInput();
+    const labels = {number:"章号", title:"标题", goal:"本章内容与篇幅", pacing:"行文节奏", tags:"标签", refs:"引用章号"};
+    const fields = Object.keys(labels).filter(key => old[key] !== now[key]).map(key => labels[key]);
+    edits.push("章节卡（" + fields.join("、") + "）");
+  }
+  if (draftChanged()) edits.push("正文");
+  if ($("notes").value !== notesBaseline) edits.push("定稿台账");
+  if ($("rules").value !== rulesBaseline) edits.push("故事规则");
+  if ($("style").value !== styleBaseline) edits.push("写作风格");
+  if (reviewSettingsChanged()) edits.push("审稿要求");
+  if ($("instruction").value.trim()) edits.push("改稿指令");
+  if (!manuscriptOnly) {
+    if ($("commentator-persona").value !== personaBaseline) edits.push("评论者人设");
+    if ($("comment-reply").value.trim()) edits.push("给评论者的回复");
+  }
+  return edits;
 }
-function canNavigate() { return !hasUnsaved() || confirm("当前有未保存的编辑，继续切换？"); }
+function hasUnsavedManuscript() { return unsavedEdits(true).length > 0; }
+function canNavigate() {
+  const edits = unsavedEdits();
+  return !edits.length || confirm("当前有未保存的编辑\n\n• " + edits.join("\n• ") + "\n\n继续切换将丢弃这些编辑。仍要切换吗？");
+}
 function updateButtons() {
   const {writer,review,comment} = aiFeatures();
   for (const color of nightColors) $("night-" + color).disabled = busy;
   if (busy) $("selection-bar").hidden = true;
   for (const id of buttonIds) $(id).disabled = busy;
   $("version").disabled = busy || !draft;
+  $("review_requirements").readOnly = busy;
   $("project-select").disabled = busy;
   $("project-delete").disabled = busy || !project;
-  $("comment-empty-button").disabled = $("comment").disabled = busy || !comment || !state.can_comment || !applied.commentator?.configured;
+  $("comment").disabled = busy || !comment || !state.can_comment || !applied.commentator?.configured;
   for (const entry of $("chapters").querySelectorAll("button")) entry.disabled = busy;
   for (const input of document.querySelectorAll("textarea,input,#profiles select,#profiles button")) input.disabled = busy;
+  $("review-ai-style").disabled = $("override").disabled = busy || !project;
   $("clean-drafts").disabled = busy || !state.versions?.length;
   $("compare").disabled = busy || (state.versions?.length ?? 0) < 2;
   for (const id of ["next-title","next-goal"]) $(id).disabled = !project;
@@ -185,6 +206,7 @@ let displayedLocation = null;
 function restoreDesktop(saved) {
   if (typeof saved.stream === "boolean") $("stream-enable").checked = saved.stream;
   if (saved.inspector) $("workspace").style.setProperty("--inspector-width", saved.inspector + "px");
+  if (saved.letter) $("commentary-reading").style.setProperty("--letter-width", saved.letter + "px");
   if (saved.discussion) $("commentary-section").style.setProperty("--discussion-width", saved.discussion + "px");
 }
 function rememberPage(value) {
@@ -267,6 +289,7 @@ function paint() {
   $("rules").value = rulesBaseline = state.rules;
   $("style").value = styleBaseline = state.style;
   $("review_requirements").value = reviewBaseline = state.review_requirements || "";
+  $("review-ai-style").checked = Boolean(state.review_ai_style);
   $("save-directory").value = state.save_directory;
   $("project-path-label").hidden = state.native_project_picker;
   $("directory-state").textContent = project ? "点击「保存项目到本地」将在此目录写入项目文件。" : "";
@@ -292,10 +315,10 @@ function paint() {
   bodyBaseline = $("body").value;
   paintVersionTools();
   $("instruction").value = "";
-  $("override").checked = false;
+  $("override").checked = Boolean(state.manual_accept);
   $("notes").value = notesBaseline = draft?.approved ? draft.notes : (aiFeatures().review ? draft?.report?.notes ?? "" : "");
-  paintManuscript();
   paintReview();
+  paintManuscript();
   paintChat();
 }
 function paintVersionPicker() {
@@ -357,7 +380,7 @@ function paintReview() {
   if (report.skipped_refs?.length) $("issues").append(el("p", "本次未核对第 " + report.skipped_refs.join("、") + " 章，审稿时没有可用的引用稿件。", "hint"));
   if (report.draft_characters) $("issues").append(el("p", "本次审查正文：" + report.draft_characters + " 字符", "hint"));
   if (report.model) $("issues").append(el("p", "审稿模型 " + report.model, "hint"));
-  if (!draft.current_review) $("issues").append(el("p", "章节卡、前文版本或规则有变化，请重新审查。", "hint"));
+  if (!draft.current_review) $("issues").append(el("p", "审稿依据已变化。可重新审稿，或在台账中勾选人工接受后定稿。", "hint"));
   if (!report.issues.length) $("issues").append(el("p", "本次审稿未报告问题。可继续人工复读正文。", "hint"));
   for (const [key, title] of [["logic","章内逻辑"],["ai_style","疑似 AI 痕迹"],["pacing","行文节奏"]]) {
     if (report[key]) { const section = el("section", undefined, "issue"); section.append(el("h3", title), el("p", report[key])); $("issues").append(section); }
@@ -372,26 +395,37 @@ function paintReview() {
     const decision = el("span", undefined, "issue-decision");
     const ignore = el("button", "忽略", "quiet");
     const adopt = el("button", "√采用", "quiet");
+    const fold = el("div", undefined, "issue-fold");
+    const clip = el("div");
     const details = el("div", undefined, "issue-details");
+    fold.append(clip);
+    clip.append(details);
     details.id = "issue-details-" + index;
     toggle.setAttribute("aria-controls", details.id);
     const card = reviewChoices.cards.get(index) ?? {expanded:true, decision:""};
     reviewChoices.cards.set(index, card);
     function syncCard() {
       toggle.setAttribute("aria-expanded", String(card.expanded));
-      details.hidden = !card.expanded;
+      fold.inert = !card.expanded;
       decision.hidden = card.expanded || !card.decision;
       decision.textContent = card.decision === "adopted" ? "已采用" : "已忽略";
+      ignore.textContent = card.decision === "ignored" ? "取消忽略" : "忽略";
       ignore.setAttribute("aria-pressed", String(card.decision === "ignored"));
       adopt.setAttribute("aria-pressed", String(card.decision === "adopted"));
     }
     toggle.onclick = () => { card.expanded = !card.expanded; syncCard(); };
-    ignore.onclick = () => { card.decision = "ignored"; card.expanded = false; syncCard(); };
-    adopt.onclick = () => { card.decision = card.decision === "adopted" ? "" : "adopted"; syncCard(); };
+    function decide(next) {
+      card.decision = card.decision === next ? "" : next;
+      if (next === "ignored") card.expanded = !card.decision;
+      syncCard();
+      paintManuscript();
+    }
+    ignore.onclick = () => decide("ignored");
+    adopt.onclick = () => decide("adopted");
     syncCard();
     heading.append(toggle, decision, ignore, adopt);
     details.append(el("p", issue.reason), el("p", "建议：" + issue.suggestion));
-    box.append(heading, details);
+    box.append(heading, fold);
     if (issue.draft_quote) {
       const quote = el("p", (issue.draft_verified ? "草稿引文｜" : "草稿引文未找到｜") + issue.draft_quote, "quote");
       const locate = el("button", "⌖ 定位", "locate");
@@ -459,8 +493,9 @@ function paintCommentChecklist() {
     if (unfinished.length > 4) add("另有 " + (unfinished.length - 4) + " 章待定稿", () => navigateChapter(unfinished[4].number));
   }
   if (!applied.commentator?.configured) add("评论模型未配置", () => {
-    openSettings("config");
+    // Expand before revealing the settings page so focus lands on a visible field.
     $("commentator-profile-editor").open = true;
+    openSettings("config");
     $("commentator-provider").focus();
   });
   if (busy) add("正在处理，请稍候");
@@ -496,7 +531,6 @@ function paintCommentary() {
 }
 $("edit-persona").onclick = () => openEditor("persona-settings", "commentator-persona");
 $("close-persona").onclick = () => $("persona-settings").close();
-$("comment-empty-button").onclick = () => $("comment").click();
 async function savePersona() {
   if ($("commentator-persona").value !== personaBaseline) {
     const result = await action("commentator-persona", {persona:$("commentator-persona").value});
@@ -530,16 +564,15 @@ function requireCleanDraft() {
   if (draftChanged()) throw Error("正文有未保存的编辑，请先保存为新版本。");
   if (cardChanged()) throw Error("章节卡有未保存的编辑，请先保存章节卡。");
   if ($("rules").value !== rulesBaseline) throw Error("故事规则有未保存的编辑，请先保存规则。");
-  if (aiFeatures().review && $("review_requirements").value !== reviewBaseline) throw Error("审稿要求有未保存的编辑，请先保存。");
+  if (aiFeatures().review && reviewSettingsChanged()) throw Error("审稿要求有未保存的编辑，请先保存。");
   if ($("style").value !== styleBaseline) throw Error("写作风格有未保存的编辑，请先保存风格。");
 }
 async function keepEdits(number, id) {
   const unsavedPersona = $("commentator-persona").value, unsavedReply = $("comment-reply").value;
   const unsavedNotes = $("notes").value !== notesBaseline ? $("notes").value : null;
   const instruction = $("instruction").value;
-  const override = $("override").checked;
   const unsavedRules = $("rules").value !== rulesBaseline ? $("rules").value : null;
-  const unsavedReview = $("review_requirements").value !== reviewBaseline ? $("review_requirements").value : null;
+  const unsavedReview = reviewSettingsChanged() ? $("review_requirements").value : null;
   const unsavedStyle = $("style").value !== styleBaseline ? $("style").value : null;
   const unsavedBody = draftChanged() ? $("body").value : null;
   const unsavedCard = cardChanged() ? cardInput() : null;
@@ -553,7 +586,6 @@ async function keepEdits(number, id) {
   if (unsavedBody !== null) $("body").value = unsavedBody;
   if (unsavedCard) for (const [key, value] of Object.entries(unsavedCard)) $(key).value = value;
   $("instruction").value = instruction;
-  $("override").checked = override;
   paintManuscript();
 }
 function countWords() {
@@ -1001,7 +1033,6 @@ function restoreWorkspace(value, sameDraft) {
     if (value.pacing !== undefined) $("pacing").value = value.pacing;
     insertingChapter = active === null && value.insert_chapter === true;
     paintCardStatus();
-    $("override").checked = value.override;
   }
   $("commentator-persona").value = value.commentator_persona ?? state.commentator_persona ?? "";
   $("comment-reply").value = value.comment_reply ?? "";
@@ -1049,6 +1080,15 @@ $("apply-directory").onclick = () => task("设置保存目录……", async () =
   state.save_directory = result.directory;
   $("save-directory").value = result.directory;
   status("本项目已保存到：" + result.directory + "。以后自动保存也使用此目录，旧目录保留恢复副本。");
+});
+$("override").onchange = () => task(null, async () => {
+  const enabled = $("override").checked;
+  try {
+    const result = await action("manual-accept", {enabled});
+    state.manual_accept = result.manual_accept;
+  } finally {
+    $("override").checked = Boolean(state.manual_accept);
+  }
 });
 $("auto-review").onchange = () => {
   const enabled = $("auto-review").checked;
@@ -1154,12 +1194,23 @@ $("import-project-path").onkeydown = event => {
     $("project-open").click();
   }
 };
+$("review-ai-style").onchange = () => task("保存审稿选项……", async () => {
+  const enabled = $("review-ai-style").checked;
+  try {
+    await action("review-ai-style", {review_ai_style:enabled});
+    state.review_ai_style = enabled;
+    await keepEdits(active, draft?.id ?? null);
+    status(enabled ? "已开启疑似 AI 痕迹审查。" : "已关闭疑似 AI 痕迹审查。");
+  } finally {
+    $("review-ai-style").checked = Boolean(state.review_ai_style);
+  }
+});
 $("save-review-requirements").onclick = () => task("保存审稿要求……", async () => {
   await action("review_requirements", {review_requirements:$("review_requirements").value});
   reviewBaseline = $("review_requirements").value;
   await keepEdits(active, draft?.id ?? null);
   if ($("review_requirements-dialog").open) $("review_requirements-dialog").close();
-  status("审稿要求已保存，旧审稿需要按新要求复核。");
+  status("审稿要求已保存，旧审稿可能需要复核。");
 });
 $("save-style").onclick = () => task("保存写作风格……", async () => {
   await action("style", {style:$("style").value});
@@ -1225,9 +1276,16 @@ $("revise-selection").onclick = () => task(null, () => {
 });
 $("approve").onclick = () => task("写入定稿……", async () => {
   requireCleanDraft();
-  await action("approve", {number:active, version:draft.id, notes:$("notes").value, override:aiFeatures().review && $("override").checked});
-  await load(active, draft.id);
-  status("正文和台账已一起定稿。");
+  const {canon, latest} = state.chapters.find(chapter => chapter.number === active);
+  const notesOnly = canon === draft.id && $("notes").value.trim() !== draft.notes;
+  const override = aiFeatures().review && $("override").checked;
+  const notes = $("notes").value;
+  await action("approve", {number:active, version:draft.id, notes, approval_token:draft.approval_token,
+    expected_canon:canon, expected_notes:draft.notes, expected_latest:latest,
+    expected_review:aiFeatures().review, override});
+  notesBaseline = notes;
+  await keepEdits(active, draft.id);
+  status(notesOnly ? "台账已更新，正文版本不变。" : "正文和台账已一起定稿。");
 });
 $("close-local-intro").onclick = () => $("local-intro").close();
 $("local-intro-settings").onclick = () => {
@@ -1235,18 +1293,28 @@ $("local-intro-settings").onclick = () => {
   openSettings();
   $("settings-ai-settings-link").focus();
 };
-function needsExitConfirmation() {
-  return Boolean(hasUnsaved() || busy || preferenceWrites.size || savingProjects.size ||
-    pendingRequests.size || pendingRefs.length ||
-    ($("personalize-dialog").open && $("chat-style").value !== (state.chat_style || "")) ||
-    $("chat-input").value.trim() || $("next-title").value || $("next-goal").value ||
-    [...nextPlans].some(([id, plan]) => id !== project && (plan.title || plan.goal)) ||
-    [...composers].some(([id, composer]) => id !== project && (composer.text.trim() || composer.refs?.length)));
+function exitReasons() {
+  const edits = unsavedEdits();
+  if ($("personalize-dialog").open && $("chat-style").value !== (state.chat_style || "")) edits.push("聊天风格");
+  if ($("chat-input").value.trim()) edits.push("未发送的聊天消息");
+  if (pendingRefs.length) edits.push("未发送的引用");
+  if ($("next-title").value || $("next-goal").value) edits.push("下一章计划");
+  if ([...nextPlans].some(([id, plan]) => id !== project && (plan.title || plan.goal))) edits.push("其他项目的下一章计划");
+  if ([...composers].some(([id, c]) => id !== project && (c.text.trim() || c.refs?.length))) edits.push("其他项目的待发消息或引用");
+  for (const role of Object.keys(applied)) {
+    if (profileChanged(role)) edits.push(roles[role] + "模型设置");
+  }
+  if (preferenceWrites.size || savingProjects.size) edits.push("正在保存的设置或项目");
+  if (busy || pendingRequests.size) edits.push("尚未完成的任务");
+  return edits;
 }
+function needsExitConfirmation() { return exitReasons().length > 0; }
 function desktopCloseState() {
   if (!displayedLocation) return null;
-  return {...displayedLocation, confirm:needsExitConfirmation(), stream:$("stream-enable").checked,
+  const reasons = exitReasons();
+  return {...displayedLocation, reasons, confirm:reasons.length > 0, stream:$("stream-enable").checked,
     inspector:parseInt($("workspace").style.getPropertyValue("--inspector-width"), 10),
+    letter:parseInt($("commentary-reading").style.getPropertyValue("--letter-width"), 10),
     discussion:parseInt($("commentary-section").style.getPropertyValue("--discussion-width"), 10)};
 }
 window.addEventListener("pagehide", () => {

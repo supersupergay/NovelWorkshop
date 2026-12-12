@@ -35,9 +35,13 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(bounds.right, 0)
             bounds.left, bounds.top, bounds.right, bounds.bottom = -1400, 120, -100, 980
             bounds.maximized = 1
+            self.assertEqual(check(json.dumps({"confirm":True, "project":"main", "reasons":["正文","定稿台账"]})), 1)
+            self.assertIn("正文", bounds.close_message)
+            self.assertIn("定稿台账", bounds.close_message)
             self.assertEqual(check('{"confirm":true,"project":"main"}'), 1)
+            self.assertEqual(bounds.close_message, "")
             self.assertEqual(check(json.dumps({"confirm": False, "project": self.project,
-                "chapter": 3, "version": 912, "inspector": 315, "stream": False, "body": "私有稿件"})), 0)
+                "chapter": 3, "version": 912, "inspector": 315, "letter": 710, "discussion": 295, "stream": False, "body": "私有稿件"})), 0)
             return 0
 
         def reopen(url, profile, icon, placement, check):
@@ -48,7 +52,7 @@ class DesktopTests(unittest.TestCase):
                 state = json.load(response)
             self.assertEqual(state["project_id"], self.project)
             self.assertEqual(state["desktop"], {"project": self.project, "chapter": 3,
-                                               "inspector": 315, "stream": False})
+                                               "inspector": 315, "letter": 710, "discussion": 295, "stream": False})
             with urlopen(url + "state?project=main", timeout=3) as response:
                 self.assertEqual(json.load(response)["project_id"], "main")
             return 0

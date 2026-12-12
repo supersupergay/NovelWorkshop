@@ -1,4 +1,5 @@
 function buildProfiles() {
+  const temperatureRange = {writer:"0.7–1.0", reviewer:"0.1–0.3", commentator:"0.4–0.7"};
   for (const [role, title] of Object.entries(roles)) {
     const section = el("section", undefined, "profile");
     const glyph = {writer:"feather", reviewer:"review", commentator:"mail"}[role];
@@ -25,7 +26,7 @@ function buildProfiles() {
               <label id="${role}-protocol-label" hidden>完整地址的接口协议<select id="${role}-protocol"><option value="chat">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="messages">Anthropic Messages</option></select></label>
               ${role === "writer" ? '<label>预计输入额度（字符）<input id="writer-limit" type="number" min="1024" max="1000000"></label>' : role === "reviewer" ? '<label>预计输入额度（字符）<input id="reviewer-limit" type="number" min="1024" max="1000000" placeholder="留空沿用创作助手额度"></label>' : ""}
               <label>最大输出 token<input type="number" min="1" id="${role}-max_tokens" placeholder="接口默认值"></label>
-              <label>温度<input type="number" min="0" max="2" step="0.1" id="${role}-temperature" placeholder="接口默认值"></label>
+              <label>温度（越低越稳定，越高越多样。留空用模型默认值，建议 ${temperatureRange[role]}）<input type="number" min="0" max="2" step="0.1" id="${role}-temperature" placeholder="接口默认值"></label>
               <label><input type="checkbox" id="${role}-proxy">允许系统代理访问公网 API</label>
               <label id="${role}-remember-label"><input type="checkbox" id="${role}-remember">在此 Windows 账户记住密钥</label>
               <p class="hint endpoint" id="${role}-destination"></p>
@@ -188,11 +189,15 @@ function paintProfile(role, profile) {
     profile.protected_query ? "地址参数已隐藏。" + (profile.remember ? "已使用 Windows 账户加密保存。" : "重启后需重新填写完整地址。") : label;
   showDestination(role);
 }
+function profileChanged(role, ignoreKey = false) {
+  const form = profileInput(role);
+  return (role === "reviewer" && form.input_limit !== applied[role].input_limit) ||
+    Object.entries(form).some(([field, value]) => value !== applied[role][field]) ||
+    (!ignoreKey && Boolean($(role + "-key").value));
+}
 function requireAppliedProfiles(selected, ignoreKey = false) {
   for (const role of selected) {
-    const form = profileInput(role);
-    if ((role === "reviewer" && form.input_limit !== applied[role].input_limit) || Object.entries(form).some(([field, value]) => value !== applied[role][field])
-        || (!ignoreKey && $(role + "-key").value)) {
+    if (profileChanged(role, ignoreKey)) {
       openSettings("config");
       $(role + "-profile-editor").open = true;
       throw Error("请先应用" + roles[role] + "模型设置。");

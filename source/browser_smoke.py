@@ -123,6 +123,35 @@ def main():
             page.locator("#ai-comment").check()
             page.wait_for_function("() => !preferenceWrites.size")
             page.locator("#home-link").click()
+            page.locator("#tab-ledger").click()
+            expect(page.locator("#override-label")).to_have_text("明确接受审稿问题或按手工定稿导入")
+            page.locator("#override").check()
+            page.wait_for_function("() => !busy && state.manual_accept")
+            for role, suggested in [("writer","0.7–1.0"), ("reviewer","0.1–0.3"), ("commentator","0.4–0.7")]:
+                temperature = page.locator(f"#{role}-temperature")
+                expect(temperature).to_have_value("")
+                expect(temperature.locator("..")).to_contain_text("留空用模型默认值，建议 " + suggested)
+            # The checkbox persists independently of the text editor, even when dismissed.
+            page.locator("#open-review_requirements").click()
+            page.locator("#review_requirements").fill("尚未提交的补充要求")
+            page.locator("#review-ai-style").check()
+            page.wait_for_function("() => !busy && state.review_ai_style")
+            expect(page.locator("#review_requirements")).to_have_value("尚未提交的补充要求")
+            assert page.evaluate("!state.review_requirements && desktopCloseState().reasons.includes('审稿要求')")
+            page.locator("#review_requirements").fill("")
+            page.locator("#close-review_requirements-dialog").click()
+            page.reload()
+            page.wait_for_function("() => !busy && displayedLocation")
+            page.locator("#open-review_requirements").click()
+            expect(page.locator("#override")).to_be_checked()
+            expect(page.locator("#review-ai-style")).to_be_checked()
+            page.locator("#review-ai-style").uncheck()
+            page.wait_for_function("() => !busy && !state.review_ai_style")
+            page.locator("#close-review_requirements-dialog").click()
+            page.locator("#tab-ledger").click()
+            page.locator("#override").uncheck()
+            page.wait_for_function("() => !busy && !state.manual_accept")
+            page.locator("#tab-review").click()
             paper_before = page.locator(".paper").bounding_box()
             page.locator("#open-card-editor").click()
             expect(page.locator("#card-editor")).to_be_visible()
@@ -202,6 +231,34 @@ def main():
             assert discussion.bounding_box()["width"] == initial_width + 20
             page.locator("#commentary-resize").press("ArrowRight")
             expect(page.locator("#commentary-empty")).to_be_visible()
+            expect(page.get_by_role("button", name="评论现有定稿")).to_have_count(1)
+            # Supply a local fixture so the resize controls can be tested without a model.
+            page.evaluate("""() => {
+                state.commentary = {body:"读完后，最难忘的是那行字。", messages:[]};
+                paintCommentary();
+            }""")
+            letter = page.locator("#commentary-letter")
+            handle = page.locator("#letter-resize")
+            assert handle.evaluate("el => getComputedStyle(el,'::before').content === 'none'")
+            initial_letter = letter.bounding_box()["width"]
+            handle.press("ArrowRight")
+            assert letter.bounding_box()["width"] == initial_letter + 20
+            assert discussion.bounding_box()["width"] == initial_width
+            edge = handle.bounding_box()
+            x, y = edge["x"] + edge["width"]/2, edge["y"] + 90
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x-40, y, steps=5)
+            page.mouse.up()
+            assert letter.bounding_box()["width"] == initial_letter - 60
+            assert discussion.bounding_box()["width"] == initial_width
+            page.locator("#commentary-resize").press("ArrowLeft")
+            assert letter.bounding_box()["width"] == initial_letter - 60
+            assert page.evaluate("desktopCloseState().letter") == initial_letter - 60
+            handle.dblclick()
+            assert letter.bounding_box()["width"] == initial_letter
+            page.locator("#commentary-resize").press("ArrowRight")
+            page.evaluate("() => { state.commentary = null; paintCommentary(); }")
             expect(page.locator("#comment")).to_be_disabled()
             expect(page.locator("#commentary-hint")).to_contain_text("第 1 章尚未定稿")
             page.get_by_role("button", name="评论模型未配置").click()

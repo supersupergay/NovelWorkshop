@@ -37,6 +37,18 @@ class RecoveryTests(unittest.TestCase):
         self.act("manual", number=1, version=self.version, body="更新的正文")
         self.assertIsNone(novel.Workshop(self.root).state("main")["workspace"])
 
+    def test_ledger_reapproval_keeps_unrelated_edits_and_manual_acceptance(self):
+        self.act("approve", number=1, version=self.version, notes="原台账")
+        self.act("save-project", workspace=dict(self.editor, notes="原台账"))
+        self.act("manual-accept", enabled=True)
+        self.act("approve", number=1, version=self.version, notes="新台账")
+        state = novel.Workshop(self.root).state("main", 1)
+        self.assertEqual(state["workspace"]["notes"], "新台账")
+        self.assertEqual(state["workspace"]["body"], self.editor["body"])
+        self.assertTrue(state["workspace"]["override"])
+        self.assertTrue(state["manual_accept"])
+        self.assertEqual(state["draft"]["body"], "原文")
+
     def test_legacy_snapshot_only_applies_to_matching_book(self):
         data = dict(self.app.backup("main"), workspace=self.editor)
         self.app.projects.save("main", data)

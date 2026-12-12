@@ -19,10 +19,11 @@ namespace {
 constexpr UINT StartupFailed = WM_APP + 1;
 constexpr UINT CloseChecked = WM_APP + 2;
 constexpr UINT_PTR CloseTimer = 1;
-constexpr wchar_t Title[] = L"长篇工坊 v1.0";
+constexpr wchar_t Title[] = L"长篇工坊 v1.1";
 struct Placement {
     RECT normal;
     BOOL maximized;
+    wchar_t closeMessage[512];
 };
 using CheckSession = BOOL (WINAPI *)(LPCWSTR);
 Placement* placement;
@@ -204,6 +205,7 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
             DestroyWindow(hwnd);
             return 0;
         }
+        placement->closeMessage[0] = 0;
         checkingClose = true;
         EnableWindow(hwnd, FALSE);
         SetTimer(hwnd, CloseTimer, 5000, nullptr);
@@ -218,7 +220,8 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         if (!checkingClose) return 0;
         KillTimer(hwnd, CloseTimer);
         EnableWindow(hwnd, TRUE);
-        if (wParam || MessageBoxW(hwnd, L"可能有未保存的内容或正在进行的任务。仍要退出长篇工坊吗？",
+        if (wParam || MessageBoxW(hwnd, placement->closeMessage[0] ? placement->closeMessage :
+                                 L"可能有未保存的内容或正在进行的任务。仍要退出长篇工坊吗？",
                                  Title, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES) {
             rememberWindow(hwnd);
             DestroyWindow(hwnd);
