@@ -1,10 +1,10 @@
-# 长篇工坊 v1.0
+# 长篇工坊 v1.1
 
 **一款完全在本机运行的 Windows 长篇小说写作台。** 无需注册、联网或配置 AI，就能从第一张章节卡写到全书定稿。
 
-[下载 Windows x64 便携版（含源码）](https://github.com/supersupergay/NovelWorkshop/releases/download/v1.0/NovelWorkshop_v1.0_Windows_x64.zip) · [使用与恢复说明](source/DESKTOP.md) · [源码与测试](source/README.md)
+[下载 Windows x64 便携版（含源码）](https://github.com/supersupergay/NovelWorkshop/releases/download/v1.1/NovelWorkshop_v1.1_Windows_x64.zip) · [使用与恢复说明](source/DESKTOP.md) · [源码与测试](source/README.md)
 
-解压后双击 `NovelWorkshop_v1.0.exe`，直接进入独立写作窗口。程序使用系统自带的 WebView2。若提示缺少运行时，请安装[微软 Evergreen Runtime x64](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。
+解压后双击 `NovelWorkshop_v1.1.exe`，直接进入独立写作窗口。程序使用系统自带的 WebView2。若提示缺少运行时，请安装[微软 Evergreen Runtime x64](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。
 
 ## 在本地写作
 
@@ -19,7 +19,7 @@
 | 功能 | 可以做什么 |
 | --- | --- |
 | AI 创作助手 | 选「只聊天」讨论构思和试写，或选「聊天和生成」生成正文、改写选段。 |
-| AI 审稿 | 定位问题并提出建议，由你逐条决定是否采纳。 |
+| AI 审稿 | 默认检查章内逻辑和行文节奏，可在「审稿要求」中勾选「审查疑似AI痕迹」。 |
 | AI 读者评论定稿 | 通读全书定稿，给出读后感，支持继续追问。 |
 
 在 **设置 → 模型与 API** 中为启用的角色分别选择服务商、填写模型 ID 和所需的密钥，点击「应用并测试连接」。

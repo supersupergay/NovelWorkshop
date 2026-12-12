@@ -135,8 +135,12 @@ def integer(value):
 
 
 def basis(value):
-    if not isinstance(value, dict) or set(value) - {"rules", "previous", "draft_source", "position", "index_count", "index_hash", "card", "versions", "writing_style", "review_requirements"}:
+    if not isinstance(value, dict) or set(value) - {"rules", "previous", "draft_source", "position", "index_count", "index_hash", "card", "versions", "writing_style", "review_requirements", "review_ai_style", "ledger_hash"}:
         raise ValueError("invalid basis")
+    if type(value.get("review_ai_style", False)) is not bool:
+        raise ValueError("invalid review option")
+    if "ledger_hash" in value and not re.fullmatch("[a-f0-9]{64}", value["ledger_hash"]):
+        raise ValueError("invalid ledger signature")
     for field in ("draft_source","position"):
         if field in value:
             integer(value[field])
@@ -229,8 +233,10 @@ def validate_workspace(value, chapters, drafts, conversation=None):
                 writer_chat.get_turn(conversation, ref["turn"])
                 if ref["side"] not in ("question", "reply"):
                     raise ValueError("invalid pending message")
-    if not isinstance(value, dict) or set(value) - {"chat_composer","next_plan","insert_chapter"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
+    if not isinstance(value, dict) or set(value) - {"chat_composer","next_plan","insert_chapter","review_ai_style"} != {"commentator_persona", "comment_reply", "pacing", "review_requirements", "active", "version", "number", "title", "goal", "tags", "refs", "body", "notes", "instruction", "rules", "style", "override"}:
         raise ValueError("invalid workspace")
+    if type(value.get("review_ai_style", False)) is not bool:
+        raise ValueError("invalid workspace review option")
     if "insert_chapter" in value and (type(value["insert_chapter"]) is not bool or value["active"] is not None):
         raise ValueError("invalid chapter insertion")
     if value["active"] is not None and value["active"] not in chapters:
@@ -254,7 +260,7 @@ def validate_project(value):
     try:
         if not isinstance(value, dict) or value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] != 1:
             raise ValueError("unsupported format")
-        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "deleted_chapters", "chapters", "drafts", "workspace", "review_requirements", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
+        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "deleted_chapters", "chapters", "drafts", "workspace", "review_requirements", "review_ai_style", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
             raise ValueError("unexpected fields")
         name = text(value["name"], 120).strip()
         if not name:
@@ -264,6 +270,8 @@ def validate_project(value):
         text(value.get("review_requirements", ""), 12000)
         text(value.get("commentator_persona", ""), 12000)
         text(value.get("chat_style", ""), 4000)
+        if type(value.get("review_ai_style", False)) is not bool:
+            raise ValueError("invalid review option")
         if type(value.get("auto_review", True)) is not bool:
             raise ValueError("invalid auto review")
         comment = value.get("commentary")
@@ -474,6 +482,8 @@ class ProjectStore:
                         ("writer_chat", writer_chat.encoded(content.get("writer_chat", writer_chat.empty()))),
                         ("commentary", json.dumps(content.get("commentary"), ensure_ascii=False)),
                         ("auto_review", json.dumps(content.get("auto_review", True))),
+                        ("manual_accept", json.dumps((content.get("workspace") or {}).get("override", False))),
+                        ("review_ai_style", json.dumps(content.get("review_ai_style", False))),
                         ("commentator_persona", content.get("commentator_persona", "")),
                         ("workspace", json.dumps(content.get("workspace"), ensure_ascii=False))])
                     deleted = content.get("deleted_chapters", {})

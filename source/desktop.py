@@ -7,7 +7,8 @@ from threading import Thread
 
 
 class Placement(ctypes.Structure):
-    _fields_ = [(key, ctypes.c_int32) for key in ("left", "top", "right", "bottom", "maximized")]
+    coordinates = ("left", "top", "right", "bottom", "maximized")
+    _fields_ = [(key, ctypes.c_int32) for key in coordinates] + [("close_message", ctypes.c_wchar * 512)]
 
     @classmethod
     def restore(cls, values):
@@ -29,7 +30,7 @@ def preferences(data):
     for key in ("chapter", "version"):
         if type(data.get(key)) is int and 0 < data[key] <= 2**53 - 1:
             saved[key] = data[key]
-    for key in ("inspector", "discussion"):
+    for key in ("inspector", "discussion", "letter"):
         if type(data.get(key)) is int and 250 <= data[key] <= 65536:
             saved[key] = data[key]
     if type(data.get("stream")) is bool:
@@ -51,14 +52,14 @@ def read_session(path):
 
 def save_session(path, session, bounds):
     from novel import database
-    values = [getattr(bounds, key) for key, _ in Placement._fields_]
+    values = [getattr(bounds, key) for key in Placement.coordinates]
     with database(path) as db:
         db.execute("INSERT OR REPLACE INTO settings VALUES ('desktop_session', ?)",
                    (json.dumps({**session, "window": values}),))
 
 
 def report_error(message):
-    ctypes.windll.user32.MessageBoxW(None, message, "长篇工坊 v1.0", 0x10)
+    ctypes.windll.user32.MessageBoxW(None, message, "长篇工坊 v1.1", 0x10)
 
 
 def run_window(server, url, directory, icon):
@@ -70,6 +71,7 @@ def run_window(server, url, directory, icon):
     def check_session(raw):
         nonlocal pending
         pending = None
+        bounds.close_message = ""
         try:
             data = json.loads(raw)
         except (ValueError, RecursionError):
@@ -77,6 +79,12 @@ def run_window(server, url, directory, icon):
         if not isinstance(data, dict) or type(data.get("confirm")) is not bool:
             return True
         pending = preferences(data)
+        reasons = data.get("reasons")
+        if (data["confirm"] and isinstance(reasons, list) and reasons
+                and all(isinstance(item, str) and item.isprintable() for item in reasons)):
+            message = "以下内容尚未保存或处理完毕\n\n• " + "\n• ".join(reasons) + "\n\n仍要退出长篇工坊吗？"
+            if len(message.encode("utf-16-le")) < 1024:
+                bounds.close_message = message
         return data["confirm"]
 
     library = ctypes.WinDLL(str(Path(__file__).resolve().with_name("WorkshopWindow.dll")))

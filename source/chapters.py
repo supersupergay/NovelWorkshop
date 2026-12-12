@@ -174,5 +174,5 @@ def detach_versions(db, chapter, removed):
                 latest = db.execute("SELECT id,body,notes,approved,report FROM drafts WHERE chapter=? ORDER BY id DESC LIMIT 1", (chapter,)).fetchone()
                 notes = (latest["notes"] if latest["approved"] else json.loads(latest["report"] or "{}").get("notes", "")) if latest else ""
                 stored.update(version=latest["id"] if latest else None, body=latest["body"] if latest else "",
-                              notes=notes, instruction="", override=False)
+                              notes=notes, instruction="")
         db.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(stored, ensure_ascii=False), key))

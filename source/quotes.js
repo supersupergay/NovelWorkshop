@@ -45,6 +45,7 @@ function paintManuscript() {
   issueRanges = [];
   if (!aiFeatures().review || draftChanged() || !draft?.report?.issues.length) return;
   for (const [index, issue] of draft.report.issues.entries()) {
+    if (reviewChoices.cards.get(index)?.decision === "ignored") continue;
     for (const [start,end] of quoteRanges(text, issue.draft_quote, true)) issueRanges.push({start,end,index});
   }
   if (!issueRanges.length) return;

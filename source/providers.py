@@ -448,7 +448,7 @@ def matches_schema(value, schema):
 def normalize_result(value, schema):
     """Tolerate harmless reviewer formatting differences, never invent an assessment."""
     fields = schema.get("properties", {})
-    if not {"issues", "logic", "ai_style", "pacing"} <= set(fields) or not isinstance(value, dict):
+    if not {"issues", "logic", "pacing"} <= set(fields) or not isinstance(value, dict):
         return value
     result = {key: value[key] for key in fields if key in value}
     if result.get("notes") is None:
@@ -466,6 +466,8 @@ def normalize_result(value, schema):
                 item["kind"] = {"AI 痕迹":"AI痕迹", "疑似AI痕迹":"AI痕迹", "行文节奏":"节奏", "逻辑错误":"内部逻辑", "章内逻辑":"内部逻辑"}.get(item["kind"].strip(), item["kind"].strip())
             if isinstance(item.get("severity"), str):
                 item["severity"] = {"high":"高", "medium":"中", "low":"低", "高风险":"高", "中风险":"中", "低风险":"低"}.get(item["severity"].strip().lower(), item["severity"].strip())
+            if item.get("kind") == "AI痕迹" and "ai_style" not in fields:
+                continue
             cleaned.append(item)
         result["issues"] = cleaned
     return result
@@ -500,11 +502,13 @@ def parse_result(text, schema):
         result = candidates[0]
     if not matches_schema(result, schema):
         raise AppError("模型输出字段不符合预期。请重试或更换模型。")
-    if {"logic", "ai_style", "pacing"} <= set(schema.get("properties", {})):
-        if any(not result[key].strip() for key in ("logic", "ai_style", "pacing")):
-            raise AppError("模型审稿字段为空，没有完成三项审查。")
+    fields = schema.get("properties", {})
+    if {"issues", "logic", "pacing"} <= set(fields):
+        checks = ("logic", "pacing", "ai_style") if "ai_style" in fields else ("logic", "pacing")
+        if any(not result[key].strip() for key in checks):
+            raise AppError("模型审稿字段为空，没有完成所选审查。")
         missing = r"(?:未|没有)(?:收到|提供|看到|读取到)(?:任何|实际|待审|本章|完整|有效)?的?(?:正文|草稿|文本)|请(?:先)?(?:提供|发送|上传|粘贴)(?:待审|本章|完整)?的?(?:正文|草稿)|(?:正文|草稿)(?:内容)?(?:为空|缺失|未提供|未收到)"
-        if sum(bool(re.search(missing, result[key])) for key in ("logic", "ai_style", "pacing")) >= 2:
+        if sum(bool(re.search(missing, result[key])) for key in checks) >= 2:
             raise AppError("模型未识别到已发送的完整正文，没有完成审查。")
     return result
 
@@ -523,7 +527,7 @@ def call_model(profile, role, instructions, payload, schema, test=False):
         if tokens is None and protocol_for(profile) == "messages":
             tokens = 8192 if role == "writer" else 4096
         for attempt in range(2 if role == "reviewer" and not test else 1):
-            extra = "" if not attempt else "\n上次返回为空、截断、格式不正确。重新阅读本次完整正文，严格按 JSON Schema 输出，三项评述简洁，最多列 8 项问题。"
+            extra = "" if not attempt else "\n上次返回为空、截断、格式不正确。重新阅读本次完整正文，严格按 JSON Schema 输出，各项评述简洁，最多列 8 项问题。"
             protocol, url, body, headers = request_spec(profile, instructions + extra, payload, schema,
                                                         "connection_check" if test else role, tokens)
             try:
