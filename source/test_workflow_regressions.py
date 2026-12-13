@@ -174,7 +174,7 @@ class Workflows(unittest.TestCase):
         self.assertEqual([(v["id"],v["parent"]) for v in state["versions"]], [(last,first),(first,None)])
         self.assertTrue(state["versions"][1]["approved"])
 
-    def test_cleanup_final_falls_back_to_remaining_final_and_can_delete_all(self):
+    def test_cleanup_current_final_leaves_history_unselected_and_can_delete_all(self):
         self.card(1)
         old = self.act("manual", number=1, body="旧正文")["version"]
         self.act("approve", number=1, version=old, override=True, notes="旧台账")
@@ -187,8 +187,15 @@ class Workflows(unittest.TestCase):
             self.act("clean-drafts", number=1, versions=[old,new], confirmed=True)
         self.act("clean-drafts", number=1, versions=[new], confirmed=True, confirmed_final=True)
         state = self.app.state("main",1)
-        self.assertEqual(state["chapters"][0]["canon"], old)
+        self.assertIsNone(state["chapters"][0]["canon"])
+        self.assertFalse(state["can_comment"])
+        self.assertEqual(state["draft"]["id"], old)
+        self.assertTrue(state["draft"]["approved"])
         self.assertEqual(state["draft"]["notes"], "旧台账")
+        omissions = state["export_omissions"]["final"]
+        self.assertEqual(self.app.export_rows("main", omissions=omissions), [])
+        imported = open_test_snapshot(self.app, self.app.backup("main"))["project"]
+        self.assertIsNone(self.app.state(imported, 1)["chapters"][0]["canon"])
         self.act("clean-drafts", number=1, versions=[old], confirmed=True, confirmed_final=True)
         state = self.app.state("main",1)
         self.assertIsNone(state["chapters"][0]["canon"])
@@ -197,6 +204,23 @@ class Workflows(unittest.TestCase):
         self.assertEqual(self.app.state("main",2)["draft"]["id"], child)
         saved = self.act("manual", number=1, body="重新写作")["version"]
         self.assertGreater(saved, new)
+
+    def test_cleanup_history_keeps_current_and_reapproval_is_explicit(self):
+        self.card(1)
+        first, second, third = [self.act("manual", number=1, body=body)["version"]
+                                for body in ("一稿", "二稿", "三稿")]
+        for version in (second, third, first):
+            self.act("approve", number=1, version=version)
+        with self.assertRaisesRegex(novel.AppError, "当前定稿已在其他页面变更"):
+            self.act("clean-drafts", number=1, versions=[first], confirmed=True,
+                     confirmed_final=True, expected_canon=third)
+        self.act("clean-drafts", number=1, versions=[second], confirmed=True, confirmed_final=True)
+        self.assertEqual(self.app.state("main")["chapters"][0]["canon"], first)
+        self.act("clean-drafts", number=1, versions=[first], confirmed=True, confirmed_final=True)
+        self.assertIsNone(self.app.state("main")["chapters"][0]["canon"])
+        self.act("approve", number=1, version=third)
+        self.assertEqual(self.app.state("main")["chapters"][0]["canon"], third)
+        self.assertTrue(self.app.state("main")["can_comment"])
 
     def test_review_uses_role_limit_and_version_fallback(self):
         self.card(1)

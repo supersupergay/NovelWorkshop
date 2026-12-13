@@ -179,7 +179,17 @@ async function setAiFeatures(writing,review,comment){
  assert(!finalVersion.disabled);finalVersion.checked=true;allowConfirm=false;
  await click('clean-drafts');allowConfirm=true;
  assert(confirmations.at(-1).includes('无法在当前项目恢复') && confirmations.at(-1).includes('包含 1 个已定稿版本'));
+ assert(confirmations.at(-1).includes('本章将变为未定稿'));
  assert.equal(run('state.versions.length'),1);
+ elements.get('body').value='待清理的定稿';await click('manual');await click('approve');
+ elements.get('clean-list').children[0].children[0].checked=true;
+ await click('clean-drafts');
+ assert.strictEqual(run('state.chapters[0].canon'),null);
+ assert(!run('state.can_comment'));
+ assert.equal(run('draft.id'),finalId);
+ assert(elements.get('version').options[0].textContent.includes('历史定稿'));
+ assert.equal(elements.get('notes').value,'更新后的台账');
+ await click('approve');
  assert.equal(run('state.can_comment'),true);assert(elements.get('comment').disabled);
  await setAiFeatures('write',true,true);
  assert(!elements.get('override').checked);

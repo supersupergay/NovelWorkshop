@@ -691,10 +691,12 @@ $("clean-drafts").onclick = () => task(null, async () => {
   if (!selected.length) throw Error("请勾选要清理的版本。");
   const characters = selected.reduce((sum, c) => sum + Number(c.dataset.characters), 0);
   const finals = selected.filter(c => c.dataset.approved === "true").length;
-  const warning = finals ? "\n\n所选稿件包含 " + finals + " 个已定稿版本。对应的定稿正文和台账也将删除。" : "";
-  if (!confirm("永久删除所选 " + selected.length + " 个稿件版本，共 " + characters + " 字符？删除后无法在当前项目恢复。" + warning)) return;
   const removed = new Set(selected.map(c => Number(c.value)));
-  await action("clean-drafts", {number:active,versions:[...removed],confirmed:true,confirmed_final:Boolean(finals)});
+  const {canon} = state.chapters.find(chapter => chapter.number === active);
+  let warning = finals ? "\n\n所选稿件包含 " + finals + " 个已定稿版本。对应的定稿正文和台账也将删除。" : "";
+  if (removed.has(canon)) warning += "\n删除当前定稿后，本章将变为未定稿。需要手动确认定稿才能重新指定版本。";
+  if (!confirm("永久删除所选 " + selected.length + " 个稿件版本，共 " + characters + " 字符？删除后无法在当前项目恢复。" + warning)) return;
+  await action("clean-drafts", {number:active,versions:[...removed],confirmed:true,confirmed_final:Boolean(finals),expected_canon:canon});
   pendingRefs = pendingRefs.filter(ref => !removed.has(ref.version));
   await keepEdits(active, removed.has(draft?.id) ? null : draft?.id ?? null);
   status("所选 " + removed.size + " 个稿件版本已删除。");
