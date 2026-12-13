@@ -32,7 +32,7 @@
   <button id="project-link" title="切换或管理项目"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span id="project-tag">项目</span><svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button>
   <nav class="topnav" aria-label="主导航"><button id="home-link" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>写作台</button><button id="open-commentary"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>定稿评论</button><button id="settings-link"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>设置</button></nav>
   <div class="statusbar"><i class="dot final"></i><div id="status" role="status" aria-live="polite">正在加载……</div><span class="sr-only" id="work-status"></span></div>
-  <div class="toolbar"><details class="export-menu"><summary><svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>导出</summary><div class="popover"><label for="export-format" class="sr-only">导出格式</label><select id="export-format" style="width:auto"><option value="docx">Word (.docx)</option><option value="txt">纯文本 (.txt)</option><option value="md">Markdown (.md)</option><option value="rtf">富文本 (.rtf)</option><option value="html">网页 (.html)</option></select><select id="export-scope" aria-label="导出范围"><option value="final">仅定稿</option><option value="latest">每章最新试读稿</option></select><label><input type="checkbox" id="export-indent">首行缩进</label><label><input type="checkbox" id="export-compact">压缩连续空行</label><a id="export" class="button" download>导出</a></div></details>
+  <div class="toolbar"><details class="export-menu"><summary><svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>导出</summary><div class="popover"><label for="export-format" class="sr-only">导出格式</label><select id="export-format" style="width:auto"><option value="docx">Word (.docx)</option><option value="txt">纯文本 (.txt)</option><option value="md">Markdown (.md)</option><option value="rtf">富文本 (.rtf)</option><option value="html">网页 (.html)</option></select><select id="export-scope" aria-label="导出范围"><option value="final">仅定稿</option><option value="latest">每章最新试读稿</option></select><label><input type="checkbox" id="export-indent">首行缩进</label><label><input type="checkbox" id="export-compact">压缩连续空行</label><span id="export-notice" role="status" hidden></span><a id="export" class="button" aria-describedby="export-notice" download>导出</a></div></details>
   <button id="theme-toggle" class="icon-button" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg><span id="theme-label" class="sr-only">夜晚模式</span></button></div>
 </header>
 <main>
@@ -96,6 +96,8 @@
           <textarea id="notes" maxlength="16000"></textarea>
           <label id="override-option"><input id="override" type="checkbox"> <span id="override-label">明确接受审稿问题或按手工定稿导入</span></label>
           <div class="approval-actions">
+            <button id="save-notes">保存记录</button>
+            <button id="unapprove" hidden>取消定稿</button>
             <button id="approve" class="primary">确认定稿</button>
             <span id="approve-disabled-reason" class="hint"></span>
           </div>
@@ -111,7 +113,7 @@
       <section id="ai-settings" aria-label="AI 功能">
         <div class="panel-title"><span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span><div><h1>你想让AI帮你做什么</h1><p class="hint">可随时更改，对所有项目有效。</p></div></div>
         <fieldset class="writer-options"><legend>AI 创作助手</legend><label class="choice"><input id="ai-none" name="writer-mode" type="radio"><strong>不使用 AI 创作助手</strong><span>手动撰写与编辑正文。</span></label><label class="choice"><input id="ai-chat" name="writer-mode" type="radio"><strong>只聊天</strong><span>讨论情节、构思场景与试写。</span></label><label class="choice"><input id="ai-write" name="writer-mode" type="radio"><strong>聊天和生成</strong><span>可在写作台生成正文或改稿。</span></label></fieldset>
-        <div class="switch-list"><label class="setting-switch"><span><strong>AI 审稿</strong><small>检查章节正文并定位审稿意见。</small></span><input id="ai-review" type="checkbox" role="switch"></label><label class="setting-switch"><span><strong>AI 读者评论定稿</strong><small>通读所有定稿，并就评论继续讨论。</small></span><input id="ai-comment" type="checkbox" role="switch"></label></div>
+        <div class="switch-list"><label class="setting-switch"><span><strong>AI 审稿</strong><small>检查章节正文并定位审稿意见。</small></span><input id="ai-review" type="checkbox" role="switch"></label><label class="setting-switch"><span><strong>AI 读者评论定稿</strong><small>从第一章连续阅读定稿，并就评论继续讨论。</small></span><input id="ai-comment" type="checkbox" role="switch"></label></div>
       </section>
       <section id="config" aria-label="模型与 API" hidden><div class="panel-title"><span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></span><div><h1>模型与 API</h1></div></div>
         <label id="stream-option"><input type="checkbox" id="stream-enable" checked> 生成正文与评论时实时预览（网关不支持时可关闭）</label>
@@ -169,11 +171,15 @@
       </div>
     </header>
     <div id="commentary-hint" class="comment-checklist"></div>
+    <div id="comment-range" hidden>
+      <span>评论者阅读范围：</span><span id="comment-start"></span><span>——</span>
+      <select id="comment-end" aria-label="评论者阅读截止章节"></select>
+    </div>
     <div id="commentary-stale-banner" class="stale-banner" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-rules"></use></svg>定稿内容已变化，请重新评论后继续讨论。</div>
     <section id="commentary-empty" class="commentary-empty">
       <span class="envelope" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg></span>
       <h2>等待第一封定稿来信</h2>
-      <p>评论者会通读全部定稿，像编辑来信一样给你整体意见。</p>
+      <p>评论者从第 1 章开始阅读，遇到未定稿章节就停下。</p>
     </section>
     <article class="letter" id="commentary-letter" hidden>
       <div id="letter-resize" class="split-resize" role="separator" tabindex="0" aria-label="调整信纸宽度" aria-orientation="vertical"

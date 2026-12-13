@@ -161,23 +161,24 @@ class RevisionFeatureTests(unittest.TestCase):
         self.assertEqual(self.app.state(imported)['commentary'],second['commentary'])
         self.assertEqual(self.app.state(imported)['commentator_persona'],'新的设定，仅对下次新评论生效')
 
-    def test_comment_uses_newest_approved_version_even_when_canon_points_to_an_older_one(self):
+    def test_comment_and_reply_follow_canon_after_reapproving_older_version(self):
         self.setup_comment()
         old = self.app.state("main", 1)["draft"]["id"]
         self.action("ai-features", features={"writer":"none", "review":False, "comment":True})
         newest = self.action("manual", number=1, body="更晚的手工定稿。")["version"]
-        self.assertFalse(self.app.state("main")["can_comment"])
+        self.assertTrue(self.app.state("main")["can_comment"])
         self.action("approve", number=1, version=newest)
+        self.assertTrue(self.app.state("main")["commentary_stale"])
         self.action("approve", number=1, version=old, override=True, notes="不应送给评论者的台账")
         self.assertEqual(self.app.state("main")["chapters"][0]["canon"], old)
         self.assertTrue(self.app.state("main")["can_comment"])
-        self.assertTrue(self.app.state("main")["commentary_stale"])
-        with patch.object(novel, "call_model", return_value={"body":"评论新稿"}) as model:
+        self.assertFalse(self.app.state("main")["commentary_stale"])
+        with patch.object(novel, "call_model", return_value={"body":"评论当前定稿"}) as model:
             comment = self.action("comment")
             self.assertEqual(model.call_args.args[3]["final_chapters"],
-                             [{"number":1, "title":"一章", "body":"更晚的手工定稿。"}])
+                             [{"number":1, "title":"一章", "body":"定稿里的杯子没有把手。"}])
             self.action("comment-reply", reply="继续讨论", commentary_token=comment["commentary_token"])
-            self.assertEqual(model.call_args.args[3]["final_chapters"][0]["body"], "更晚的手工定稿。")
+            self.assertEqual(model.call_args.args[3]["final_chapters"][0]["body"], "定稿里的杯子没有把手。")
 
     def test_initial_persona_reaches_comment_model_and_new_comment_resets_thread(self):
         first=self.setup_comment()
@@ -210,8 +211,9 @@ class RevisionFeatureTests(unittest.TestCase):
         with self.assertRaisesRegex(novel.AppError,'回复'):
             self.action('comment-reply',reply=' ',commentary_token=first['commentary_token'])
         version=self.action('manual',number=1,body='已改变的正文')['version']
-        with self.assertRaisesRegex(novel.AppError,'全部定稿'):
-            self.action('comment-reply',reply='问题',commentary_token=first['commentary_token'])
+        with patch.object(novel, 'call_model', return_value={'body':'继续讨论原稿'}) as model:
+            first=self.action('comment-reply',reply='问题',commentary_token=first['commentary_token'])
+            self.assertEqual(model.call_args.args[3]['final_chapters'][0]['body'], '定稿里的杯子没有把手。')
         self.action('approve',number=1,version=version,override=True)
         with self.assertRaisesRegex(novel.AppError,'变化'):
             self.action('comment-reply',reply='问题',commentary_token=first['commentary_token'])

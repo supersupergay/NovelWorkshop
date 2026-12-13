@@ -67,6 +67,9 @@ def initialize(path, *, create=True):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {field} INTEGER")
         if "writing_basis" not in {row["name"] for row in db.execute("PRAGMA table_info(drafts)")}:
             db.execute("ALTER TABLE drafts ADD COLUMN writing_basis TEXT")
+        if "notes_saved" not in {row["name"] for row in db.execute("PRAGMA table_info(drafts)")}:
+            # An explicitly cleared record must take precedence over a review suggestion.
+            db.execute("ALTER TABLE drafts ADD COLUMN notes_saved INTEGER NOT NULL DEFAULT 0")
         if "pacing" not in {row["name"] for row in db.execute("PRAGMA table_info(chapters)")}:
             db.execute("ALTER TABLE chapters ADD COLUMN pacing TEXT NOT NULL DEFAULT ''")
 
@@ -255,6 +258,9 @@ def review_is_current(db, number, report, body=None):
     basis = report["basis"]
     if "issues" in report and basis.get("review_ai_style", False) != check_ai_style(db):
         return False
+    if (basis.get("review_requirements", "") != get_setting(db, "review_requirements")
+            or basis.get("writing_style", "") != get_style(db) or basis["rules"] != get_rules(db)):
+        return False
     card = chapter(db, number)
     position = card["position"] or number
     if "position" in basis and basis["position"] != position:
@@ -280,10 +286,7 @@ def review_is_current(db, number, report, body=None):
             "SELECT number FROM chapters WHERE (canon IS NOT NULL OR number=?) AND number IN ("
             + ",".join("?" for _ in requested) + ")", (fallback, *requested))}
         current_card["refs"] = ",".join(ref for ref in requested if ref in available)
-    if (basis.get("review_requirements", "") != get_setting(db, "review_requirements")
-            or basis.get("writing_style", "") != get_style(db)
-            or basis["card"].get("pacing", "") != card["pacing"]
-            or basis["rules"] != get_rules(db) or basis["previous"] != previous
+    if (basis["card"].get("pacing", "") != card["pacing"] or basis["previous"] != previous
             or any(current_card[key] != val for key, val in basis["card"].items())):
         return False
     ledger = []
@@ -297,6 +300,18 @@ def review_is_current(db, number, report, body=None):
             return False
         ledger.append((int(source), row["notes"] if source in explicit else row["notes"][:1800]))
     return "ledger_hash" not in basis or basis["ledger_hash"] == ledger_signature(ledger)
+
+
+def review_status(db, selected):
+    """Return only review flags for the chapter list and the open manuscript."""
+    rows = db.execute("""SELECT d.id,d.chapter,d.report,CASE WHEN d.id=? THEN d.body END AS body
+                         FROM drafts d WHERE d.report IS NOT NULL
+                         AND (d.id=? OR d.id IN (SELECT canon FROM chapters))""", (selected, selected))
+    stale = []
+    for row in rows:
+        if not review_is_current(db, row["chapter"], json.loads(row["report"]), row["body"]):
+            stale.append(row["id"])
+    return stale
 
 
 def normalize(text):
@@ -678,7 +693,7 @@ class Workshop:
                          (editor["version"], editor["active"])).fetchone()
         expected["body"] = row["body"] if row else ""
         expected["notes"] = ""
-        if row and row["approved"]:
+        if row and chapter_store.has_record(row):
             expected["notes"] = row["notes"]
         elif row and row["report"] and editor["notes"]:
             expected["notes"] = json.loads(row["report"]).get("notes", "")
@@ -694,7 +709,7 @@ class Workshop:
             return {"ai_features":self.ai_features(), "fonts":fonts, "night_palette":palette, "night_mode":night, "rules":"", "style":"", "review_requirements":"", "review_ai_style":False, "chapters":[], "commentary":None,
                     "native_project_picker":os.name == "nt",
                     "auto_review":True, "manual_accept":False, "chat_style":"", "commentator_persona":"", "workspace":None, "save_directory":"",
-                    "can_comment":False, "commentary_stale":False, "commentary_token":"", "providers":public_presets(),
+                    "can_comment":False, "commentary_end":0, "commentary_stale":False, "commentary_token":"", "providers":public_presets(),
                     "build_version":BUILD_VERSION, "project_id":"", "projects":entries, "project_name":"",
                     "settings":{role:self.profile_state(p) for role,p in self.settings.items()}}
         with database(self.paths[project]) as db:
@@ -714,15 +729,27 @@ class Workshop:
                       "workspace": json.loads(workspace["value"]) if workspace else None}
             result["deleted_chapters"] = dict(db.execute("SELECT number,position FROM deleted_chapters"))
             result["writer_chat"] = chat.read(db)
-            finals = self.commentary_rows(db, include_body=bool(result["commentary"]))
-            result["can_comment"] = self.commentary_ready(finals)
-            result["commentary_stale"] = bool(result["commentary"] and result["commentary"].get("signature") != self.final_signature(finals))
-            for row, final in zip(rows, finals):
+            for row in rows:
                 entry = dict(row)
-                entry["commentary_ready"] = final["final"] is not None and final["final"] == final["latest"]
                 report = entry.pop("canon_report")
                 entry["stale"] = bool(report and not review_is_current(db, entry["number"], json.loads(report)))
                 result["chapters"].append(entry)
+            result["export_omissions"] = {
+                scope: index_signature([(c["number"], c["position"] or c["number"], c["title"])
+                                        for c in result["chapters"] if c[field] is None])
+                for scope, field in (("final", "canon"), ("latest", "latest"))
+            }
+            end = sum(1 for _ in self.readable_chapters(result["chapters"]))
+            result["can_comment"] = end > 0
+            result["commentary_end"] = end
+            for index, entry in enumerate(result["chapters"]):
+                entry["commentary_ready"] = index < end
+            comment = result["commentary"]
+            result["commentary_stale"] = False
+            if comment:
+                original_end = comment.get("end_chapter", end)
+                result["commentary_stale"] = original_end > end or comment["signature"] != self.final_signature(
+                    self.commentary_rows(db, original_end))
             result["workspace_dirty"] = self.chapter_edits(db, result)
             if number is not None:
                 result["versions"] = [dict(row) for row in db.execute(
@@ -784,16 +811,29 @@ class Workshop:
             for draft in content["drafts"]:
                 if draft["parent"] is None:
                     del draft["parent"]
+                if not draft["notes_saved"]:
+                    del draft["notes_saved"]
                 for key in ("report", "writing_basis"):
                     draft[key] = json.loads(draft[key]) if draft[key] else None
         return content
 
-    def export(self, project):
+    def export_rows(self, project, trial=False, omissions=None):
+        wanted = "(SELECT MAX(id) FROM drafts WHERE chapter=c.number)" if trial else "c.canon"
+        rows, skipped = [], []
         with database(self.paths[project]) as db:
-            rows = db.execute("""SELECT COALESCE(c.position,c.number) number,c.title,d.body FROM chapters c
-                                 JOIN drafts d ON d.id=c.canon ORDER BY COALESCE(c.position,c.number)""")
-            return "# 小说定稿\n\n" + "\n\n".join(
-                f"## 第 {row['number']} 章 {row['title']}\n\n{row['body']}" for row in rows) + "\n"
+            for row in db.execute(f"""SELECT c.number AS id, COALESCE(c.position,c.number) AS number,c.title,d.body
+                   FROM chapters c LEFT JOIN drafts d ON d.id={wanted} ORDER BY COALESCE(c.position,c.number)"""):
+                if row["body"] is None:
+                    skipped.append((row["id"], row["number"], row["title"]))
+                else:
+                    rows.append(row)
+        if skipped and omissions != index_signature(skipped):
+            raise AppError(f"有 {len(skipped)} 章将被跳过，请刷新页面后确认导出范围。")
+        return rows
+
+    def export(self, project):
+        return "# 小说定稿\n\n" + "\n\n".join(
+            f"## 第 {row['number']} 章 {row['title']}\n\n{row['body']}" for row in self.export_rows(project)) + "\n"
 
     def project_lock(self, project):
         with self.lock:
@@ -1172,18 +1212,25 @@ class Workshop:
                 db.execute("BEGIN")
                 old_comment = json.loads(get_setting(db, "commentary", "null"))
                 old_token = self.comment_token(old_comment)
-                rows = self.commentary_rows(db)
-                if not self.commentary_ready(rows):
-                    raise AppError("已有章节必须全部定稿，且不能有尚未定稿的新版本，才能评论。")
+                if action == "comment-reply":
+                    if not old_comment:
+                        raise AppError("请先生成定稿评论，再进行回复。")
+                    if data.get("commentary_token") != old_token:
+                        raise AppError("评论对话已更新，请刷新后再回复。")
+                    end = old_comment.get("end_chapter")
+                else:
+                    end = number_arg(data, "end_chapter") if "end_chapter" in data else None
+                rows = self.commentary_rows(db, end)
+                if not rows:
+                    raise AppError("请先定稿第 1 章。")
+                if end is not None and end != len(rows):
+                    raise AppError("阅读范围已变化，只能从第 1 章连续阅读已定稿章节。")
+                end = len(rows)
                 signature = self.final_signature(rows)
-                manuscripts = [{"number": r["number"], "title": r["title"], "body": r["body"]} for r in rows]
+                manuscripts = [{"number": r["position"], "title": r["title"], "body": r["body"]} for r in rows]
                 persona = get_setting(db, "commentator_persona")
             payload = {"final_chapters": manuscripts, "commentator_persona": persona}
             if action == "comment-reply":
-                if not old_comment:
-                    raise AppError("请先生成定稿评论，再进行回复。")
-                if data.get("commentary_token") != old_token:
-                    raise AppError("评论对话已更新，请刷新后再回复。")
                 if old_comment["signature"] != signature:
                     raise AppError("定稿内容已变化，请重新评论后继续对话。")
                 reply = clean_text(data.get("reply"), "评论回复", 12000, True)
@@ -1202,9 +1249,10 @@ class Workshop:
                 comment = {"body": body, "signature": signature, "model": profile["model"], "persona": persona, "messages": [], "created_at": int(time.time())}
             else:
                 comment = {**old_comment, "messages": [*messages, {"role":"user", "content":reply}, {"role":"assistant", "content":body}]}
+            comment["end_chapter"] = end
             with database(self.paths[project]) as db:
                 db.execute("BEGIN IMMEDIATE")
-                if signature != self.final_signature(self.commentary_rows(db)):
+                if signature != self.final_signature(self.commentary_rows(db, end)):
                     raise AppError("评论期间定稿已改变，请重新评论。")
                 if old_token != self.comment_token(json.loads(get_setting(db, "commentary", "null"))):
                     raise AppError("评论对话已更新，本次结果没有覆盖新内容。")
@@ -1226,6 +1274,9 @@ class Workshop:
                     db.execute("INSERT OR REPLACE INTO settings VALUES ('review_ai_style',?)", (json.dumps(enabled),))
                     changes["review_ai_style"] = enabled
                 update_workspace(db, **changes)
+                if "version" in data:
+                    selected = number_arg(data, "version") if data["version"] is not None else None
+                    changes["stale_versions"] = review_status(db, selected)
             return changes
         if action in {"chat-clear", "chat-preview", "chat-versions"}:
             with database(self.paths[project]) as db:
@@ -1376,9 +1427,8 @@ class Workshop:
             identifier = number_arg(data, "version")
             self.run_review(path, number, identifier, settings, project)
             return {"version": identifier}
-        if action == "approve":
+        if action in {"approve", "save-notes", "unapprove"}:
             identifier = number_arg(data, "version")
-            notes = clean_text(data.get("notes", ""), "定稿台账", 16000)
             review_enabled = self.ai_features()["review"]
             with database(path) as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -1387,26 +1437,41 @@ class Workshop:
                 report = json.loads(row["report"]) if row["report"] else None
                 if (data.get("expected_canon", card["canon"]) != card["canon"]
                         or data.get("expected_notes", row["notes"]) != row["notes"]
+                        or data.get("expected_approved", row["approved"]) != row["approved"]
+                        or data.get("expected_notes_saved", row["notes_saved"]) != row["notes_saved"]
                         or ("expected_latest" in data and data["expected_latest"] != latest_id(db, number))):
                     raise AppError("稿件、定稿或台账已在其他页面修改，请刷新后核对。")
                 if (data.get("expected_review", review_enabled) is not review_enabled
                         or ("approval_token" in data and data["approval_token"] != approval_token(row))):
                     raise AppError("审稿设置、报告或正文已更新，请刷新后重新核对。")
-                # Every approval, including a ledger-only edit, uses the same checks.
-                if review_enabled and report is not None and data.get("override") is not True:
+                if action == "unapprove":
+                    if not row["approved"]:
+                        raise AppError("该版本尚未定稿。")
+                    db.execute("UPDATE drafts SET approved=0,notes_saved=1 WHERE id=?", (identifier,))
+                    db.execute("UPDATE chapters SET canon=NULL WHERE number=? AND canon=?", (number, identifier))
+                    return {"version": identifier}
+
+                notes = clean_text(data.get("notes", "" if action == "approve" else None), "定稿台账", 16000)
+                if action == "approve" and review_enabled and report is not None and data.get("override") is not True:
                     if not review_is_current(db, number, report, row["body"]):
                         raise AppError("审稿已过期，请重新审稿，或在台账中勾选人工接受后定稿。")
                     if report["issues"]:
                         raise AppError("审稿仍有问题。请修订，或明确确认人工接受问题。")
-                db.execute("UPDATE drafts SET approved=1, notes=? WHERE id=?", (notes, identifier))
-                if card["canon"] != identifier:
-                    db.execute("UPDATE chapters SET canon=? WHERE number=?", (identifier, number))
+                if action == "approve":
+                    db.execute("UPDATE drafts SET approved=1, notes=? WHERE id=?", (notes, identifier))
+                    if card["canon"] != identifier:
+                        db.execute("UPDATE chapters SET canon=? WHERE number=?", (identifier, number))
+                else:
+                    db.execute("UPDATE drafts SET notes=?,notes_saved=1 WHERE id=?", (notes, identifier))
                 editor = json.loads(get_setting(db, "workspace", "null"))
                 if editor and editor["active"] == number and editor["version"] == identifier:
                     # Do not revive the old ledger after restart or overwrite an unrelated saved edit.
-                    previous = row["notes"] if row["approved"] else (report or {}).get("notes", "")
-                    if editor["notes"] in (previous, notes):
+                    previous = row["notes"] if chapter_store.has_record(row) else (report or {}).get("notes", "")
+                    if editor["notes"] in (previous, notes) or (
+                            action == "save-notes" and editor["notes"] == data.get("workspace_notes")):
                         update_workspace(db, notes=notes)
+                if action == "save-notes":
+                    return {"notes": notes, "stale_versions": review_status(db, identifier)}
             return {"version": identifier}
         raise AppError("未知操作。")
 
@@ -1417,22 +1482,26 @@ class Workshop:
         return hashlib.sha256(json.dumps(comment, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
     @staticmethod
-    def commentary_rows(db, include_body=True):
-        return db.execute("""
-            SELECT COALESCE(c.position,c.number) AS number, c.title, d.id AS final, CASE WHEN ? THEN d.body END AS body,
-                   (SELECT MAX(id) FROM drafts WHERE chapter=c.number) AS latest
-            FROM chapters c LEFT JOIN drafts d ON d.id=(
-                SELECT MAX(id) FROM drafts WHERE chapter=c.number AND approved=1)
-            ORDER BY COALESCE(c.position,c.number)
-        """, (include_body,)).fetchall()
+    def readable_chapters(chapters):
+        for expected, row in enumerate(chapters, 1):
+            if (row["position"] or row["number"]) != expected or row["canon"] is None:
+                break
+            yield row
 
-    @staticmethod
-    def commentary_ready(rows):
-        return bool(rows) and all(row["final"] is not None and row["final"] == row["latest"] for row in rows)
+    @classmethod
+    def commentary_rows(cls, db, end=None):
+        rows = db.execute("""
+            SELECT c.number, COALESCE(c.position,c.number) AS position, c.title, d.id AS canon, d.body
+            FROM chapters c LEFT JOIN drafts d ON d.id=c.canon AND d.chapter=c.number
+            WHERE ? IS NULL OR COALESCE(c.position,c.number) <= ? ORDER BY COALESCE(c.position,c.number)
+        """, (end, end))
+        return list(cls.readable_chapters(rows))
 
     @staticmethod
     def final_signature(rows):
-        return hashlib.sha256(json.dumps([tuple(row) for row in rows], ensure_ascii=False).encode()).hexdigest()
+        # Earlier comments included a fifth field, always equal to the approved ID.
+        records = [(r["position"], r["title"], r["canon"], r["body"], r["canon"]) for r in rows]
+        return index_signature(records)
 
     def run_review(self, path, number, identifier, settings, project=None):
         with database(path) as db:
@@ -1525,11 +1594,8 @@ def handler(workshop, token):
                 return self.json_response(200, result)
             if not post and route == "export":
                 fmt = query.get("format", ["md"])[0]
-                with database(workshop.paths[project]) as db:
-                    trial = query.get("scope") == ["latest"]
-                    wanted = "(SELECT MAX(id) FROM drafts WHERE chapter=c.number)" if trial else "c.canon"
-                    rows = [dict(r) for r in db.execute(f"""SELECT COALESCE(c.position,c.number) number,c.title,d.body
-                           FROM chapters c JOIN drafts d ON d.id={wanted} ORDER BY COALESCE(c.position,c.number)""")]
+                rows = workshop.export_rows(project, trial=query.get("scope") == ["latest"],
+                                            omissions=query.get("omissions", [None])[0])
                 data, mime = export_document(workshop.projects.name(project), rows, fmt,
                                              query.get("indent") == ["1"], query.get("compact") == ["1"])
                 return self.send_content(200, data, mime, workshop.projects.name(project) + "." + fmt)
