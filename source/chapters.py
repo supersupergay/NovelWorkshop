@@ -148,8 +148,7 @@ def remove(db, chapter, selected=None, confirmed_final=False):
                       WHERE chapter=? AND parent=?""", (identifier, chapter, identifier))
     db.executemany("DELETE FROM drafts WHERE chapter=? AND id=?", ((chapter, v) for v in selected))
     if canon in selected:
-        replacement = db.execute("SELECT MAX(id) FROM drafts WHERE chapter=? AND approved=1", (chapter,)).fetchone()[0]
-        db.execute("UPDATE chapters SET canon=? WHERE number=?", (replacement, chapter))
+        db.execute("UPDATE chapters SET canon=NULL WHERE number=?", (chapter,))
     detach_versions(db, chapter, set(selected))
 
 

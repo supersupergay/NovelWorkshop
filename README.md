@@ -1,10 +1,12 @@
-# 长篇工坊 v1.1
+# 长篇工坊 v1.2
 
 **一款完全在本机运行的 Windows 长篇小说写作台。** 无需注册、联网或配置 AI，即可进行文学创作。
 
-[下载 Windows x64 便携版（含源码）](https://github.com/supersupergay/NovelWorkshop/releases/download/v1.1/NovelWorkshop_v1.1_Windows_x64.zip) · [使用与恢复说明](source/DESKTOP.md) · [源码与测试](source/README.md)
+[下载 Windows x64 便携版（含源码）](https://github.com/supersupergay/NovelWorkshop/releases/download/v1.2/NovelWorkshop_v1.2_Windows_x64.zip) · [使用与恢复说明](source/DESKTOP.md) · [源码与测试](source/README.md)
 
-解压后双击 `NovelWorkshop_v1.1.exe`，直接进入独立写作窗口。程序使用系统自带的 WebView2。若提示缺少运行时，请安装[微软 Evergreen Runtime x64](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。
+解压后双击 `NovelWorkshop_v1.2.exe`，直接进入独立写作窗口。程序使用系统自带的 WebView2。若提示缺少运行时，请安装[微软 Evergreen Runtime x64](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。
+
+升级前请先在旧版保存项目，将快照复制到独立目录，再关闭旧版。旧版可能无法读取含有新版台账记录或评论范围的快照。
 
 ## 在本地写作
 

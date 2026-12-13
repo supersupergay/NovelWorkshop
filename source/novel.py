@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS drafts_chapter ON drafts(chapter, id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 CONTEXT_LIMIT = 52_000
-BUILD_VERSION = "v1.1"
+BUILD_VERSION = "v1.2"
 HTML = Path(__file__).with_name("interface.html")
 
 
@@ -1321,7 +1321,9 @@ class Workshop:
                 raise AppError("请确认章节管理操作。")
             with database(path) as db:
                 db.execute("BEGIN IMMEDIATE")
-                chapter(db, number)
+                card = chapter(db, number)
+                if action == "clean-drafts" and data.get("expected_canon", card["canon"]) != card["canon"]:
+                    raise AppError("当前定稿已在其他页面变更，请刷新后重新确认要清理的版本。")
                 if action == "move-chapter":
                     editor = json.loads(get_setting(db, "workspace", "null"))
                     if editor:
