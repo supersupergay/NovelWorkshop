@@ -280,10 +280,10 @@ class UpdateTests(unittest.TestCase):
     def test_comment_only_final_content_and_manual_gate_and_stale_persistence(self):
         self.configure_commentator()
         with patch.object(novel, 'call_model') as model:
-            with self.assertRaisesRegex(novel.AppError, '全部定稿'):
+            with self.assertRaisesRegex(novel.AppError, '第 1 章'):
                 self.action('comment')
             self.card()
-            with self.assertRaisesRegex(novel.AppError, '全部定稿'):
+            with self.assertRaisesRegex(novel.AppError, '第 1 章'):
                 self.action('comment')
             self.final()
             self.action('rules', rules='秘密规则')
@@ -304,13 +304,91 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(captured[0][0], 'commentator')
         self.assertIn('杯子', novel.Workshop(self.root / 'data').state('main')['commentary']['body'])
         self.action('manual', number=1, body='尚未定稿的新版本')
-        self.assertTrue(self.app.state('main')['commentary_stale'])
-        self.assertFalse(self.app.state('main')['can_comment'])
-        with self.assertRaisesRegex(novel.AppError, '全部定稿'):
+        self.assertFalse(self.app.state('main')['commentary_stale'])
+        self.assertTrue(self.app.state('main')['can_comment'])
+        with patch.object(novel, 'call_model', side_effect=model):
             self.action('comment')
+        self.assertEqual(captured[0], captured[1])
         backup = self.app.backup('main')
         imported = open_test_snapshot(self.app, backup)['project']
         self.assertEqual(self.app.state(imported)['commentary']['body'], state['commentary']['body'])
+
+    def test_comment_stops_at_gap_and_reply_keeps_selected_range(self):
+        self.configure_commentator()
+        self.final(1, '第一章')
+        second = self.final(2, '第二章')
+        self.final(4, '第四章')
+        self.assertEqual(self.app.state('main')['commentary_end'], 2)
+        self.card(3)
+        self.assertEqual([c['commentary_ready'] for c in self.app.state('main')['chapters']],
+                         [True, True, False, False])
+        with patch.object(novel, 'call_model', return_value={'body':'来信'}) as model:
+            for end in (0, True, 3, 4):
+                with self.assertRaises(novel.AppError):
+                    self.action('comment', end_chapter=end)
+            model.assert_not_called()
+            self.action('comment')
+            self.assertEqual([c['body'] for c in model.call_args.args[3]['final_chapters']], ['第一章', '第二章'])
+            letter = self.action('comment', end_chapter=1)
+            self.assertEqual(letter['commentary']['end_chapter'], 1)
+            self.assertEqual(len(model.call_args.args[3]['final_chapters']), 1)
+            self.final(3, '第三章')
+            self.assertEqual(self.app.state('main')['commentary_end'], 4)
+            self.action('comment-reply', reply='讨论', commentary_token=letter['commentary_token'], end_chapter=4)
+            self.assertEqual(len(model.call_args.args[3]['final_chapters']), 1)
+            full = self.action('comment')
+            self.action('unapprove', number=2, version=second)
+            self.assertTrue(self.app.state('main')['commentary_stale'])
+            with self.assertRaisesRegex(novel.AppError, '阅读范围'):
+                self.action('comment-reply', reply='越界', commentary_token=full['commentary_token'])
+            self.assertEqual(model.call_count, 4)
+
+    def test_save_ledger_and_cancel_current_or_historical_final(self):
+        first = self.final()
+        second = self.action('manual', number=1, body='新正文')['version']
+        self.action('save-notes', number=1, version=second, notes='单独保存')
+        state = self.app.state('main', 1)
+        self.assertEqual(state['chapters'][0]['canon'], first)
+        self.assertFalse(state['draft']['approved'])
+        self.assertEqual(state['draft']['notes'], '单独保存')
+        with self.assertRaisesRegex(novel.AppError, '其他页面'):
+            self.action('save-notes', number=1, version=second, expected_notes='', notes='过时记录')
+        self.action('approve', number=1, version=second, notes='新记录')
+        self.action('unapprove', number=1, version=first)
+        self.assertEqual(self.app.state('main')['chapters'][0]['canon'], second)
+        self.action('approve', number=1, version=first, notes='旧记录')
+        self.action('save-notes', number=1, version=first, notes='修订记录')
+        with self.assertRaisesRegex(novel.AppError, '其他页面'):
+            self.action('unapprove', number=1, version=first, expected_canon=second)
+        self.action('unapprove', number=1, version=first)
+        state = self.app.state('main', 1, first)
+        self.assertIsNone(state['chapters'][0]['canon'])
+        self.assertFalse(state['can_comment'])
+        self.assertEqual(state['draft']['notes'], '修订记录')
+        self.assertFalse(state['draft']['approved'])
+        self.assertEqual(len(state['versions']), 2)
+        self.action('save-notes', number=1, version=first, notes='')
+        imported = open_test_snapshot(self.app, self.app.backup('main'))['project']
+        restored = self.app.state(imported, 1, first)['draft']
+        self.assertEqual((restored['notes'], restored['notes_saved']), ('', 1))
+        self.assertEqual(self.app.state(imported, 1, second)['draft']['notes'], '新记录')
+
+    def test_export_confirms_exact_missing_chapters_for_each_scope(self):
+        old = self.final(1, '旧版')
+        new = self.action('manual', number=1, body='新版')['version']
+        self.action('approve', number=1, version=new)
+        self.action('approve', number=1, version=old)
+        self.card(2)
+        signatures = self.app.state('main')['export_omissions']
+        with self.assertRaisesRegex(novel.AppError, '跳过'):
+            self.app.export('main')
+        self.assertEqual(self.app.export_rows('main', omissions=signatures['final'])[0]['body'], '旧版')
+        self.assertEqual(self.app.export_rows('main', True, signatures['latest'])[0]['body'], '新版')
+        self.action('manual', number=2, body='尚未定稿')
+        self.assertEqual(len(self.app.export_rows('main', trial=True)), 2)
+        self.card(3)
+        with self.assertRaisesRegex(novel.AppError, '跳过'):
+            self.app.export_rows('main', omissions=signatures['final'])
 
     def test_optional_commentator_can_clear_and_failure_preserves_comment(self):
         self.final()

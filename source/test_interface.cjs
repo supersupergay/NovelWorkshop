@@ -76,6 +76,7 @@ async function setAiFeatures(writing,review,comment){
  assert.equal(run('state.projects.length'),1);assert(!html.includes('内置演示'));
  elements.get('title').value='初章';elements.get('pacing').value='中段放慢，结尾收住';elements.get('title').oninput();await click('save-card');
  assert(!elements.has('comment-empty-button'));
+ const lightStart=routes.length, projectOption=elements.get('project-select').options[0];
  assert(!elements.get('review-ai-style').checked);
  elements.get('review_requirements').value='注意重复解释';
  elements.get('review-ai-style').checked=true;
@@ -91,6 +92,16 @@ async function setAiFeatures(writing,review,comment){
  for(const item of ['notes','body','tags']) elements.get(item).value='';
  await click('save-review-requirements');
  assert(run('state.review_ai_style && !reviewSettingsChanged()'));
+ elements.get('body').value='保留编辑';
+ for(const key of ['rules','style']){
+   elements.get(key).value='  局部保存  ';
+   await click('save-'+key);
+   assert.equal(run('state.'+key),'局部保存');
+   assert.equal(elements.get(key).value,'局部保存');
+   assert.equal(elements.get('body').value,'保留编辑');
+ }
+ assert(!routes.slice(lightStart).some(r=>r.route.startsWith('state')));
+ assert.strictEqual(elements.get('project-select').options[0],projectOption);
  elements.get('body').value='一段手工正文。';await click('manual');
  const directory=path.join(root,'中文目录 with spaces');elements.get('save-directory').value=directory;await click('apply-directory');
  await click('project-save');assert(fs.existsSync(path.join(directory,'我的小说.novelproj')));
@@ -149,6 +160,18 @@ async function setAiFeatures(writing,review,comment){
  assert(!elements.get('version').options[0].textContent.includes('未审'));
  await click('approve');
  const finalId=run('draft.id');
+ assert(html.indexOf('id="save-notes"')<html.indexOf('id="unapprove"') && html.indexOf('id="unapprove"')<html.indexOf('id="approve"'));
+ assert(!elements.get('unapprove').hidden);
+ const notesStart=routes.length;
+ elements.get('notes').value='单独保存台账';await click('save-notes');
+ assert.equal(run('draft.notes'),'单独保存台账');
+ assert(!routes.slice(notesStart).some(r=>r.route.startsWith('state')));
+ await click('unapprove');
+ assert(elements.get('unapprove').hidden && !run('state.can_comment'));
+ assert.equal(elements.get('notes').value,'单独保存台账');
+ elements.get('notes').value='未定稿台账';await click('save-notes');
+ assert(!run('draft.approved'));
+ await click('approve');assert.equal(run('draft.id'),finalId);
  elements.get('notes').value='更新后的台账';await click('approve');
  assert.equal(run('draft.id'),finalId);assert.equal(run('state.versions.length'),1);
  assert.equal(run('draft.notes'),'更新后的台账');
@@ -188,6 +211,7 @@ async function setAiFeatures(writing,review,comment){
      if(reviewMode==='fail'||(reviewMode==='retry'&&reviewCalls===1))answer=null;
    } else {
      modelCalls++;
+     assert.equal(input.final_chapters.length,1);
      assert.equal(input.final_chapters[0].body,'来自创作助手的修订正文。');
      assert.equal(input.commentator_persona,'一位直率的老编辑');
      if(readerFail){res.statusCode=503;res.end('{}');return;}
@@ -246,7 +270,7 @@ async function setAiFeatures(writing,review,comment){
  await run('load(active,draft.id)');run('updateButtons()');assert.equal(elements.get('commentary-reply-area').hidden,true);
  await click('comment');
  const callsBefore=modelCalls;
- elements.get('body').value='新版本';await click('manual');assert(elements.get('comment').disabled);assert(elements.get('send-comment-reply').disabled);assert(!elements.get('commentary-stale-banner').hidden);assert.equal(modelCalls,callsBefore);
+ elements.get('body').value='新版本';await click('manual');assert(!elements.get('comment').disabled);assert(!elements.get('send-comment-reply').disabled);assert(elements.get('commentary-stale-banner').hidden);assert.equal(modelCalls,callsBefore);
  // A full manuscript reference is previewed before sending to the configured writer.
  const versionCount=run('state.versions.length');
  await click('personalize');assert(elements.get('personalize-dialog').open);
@@ -305,6 +329,31 @@ async function setAiFeatures(writing,review,comment){
  assert(elements.get('diff-result').hidden);
  await click('compare');
  assert(!elements.get('diff-result').hidden);
+ assert(elements.get('comment-range').hidden);
+ for(const n of [2,3,4]){
+   await run(`action("card",{number:${n},title:"标题${n}",goal:"",tags:"",refs:""})`);
+   const result=await run(`action("manual",{number:${n},body:"章节正文${n}"})`);
+   if(n!==3)await run(`action("approve",{number:${n},version:${result.version}})`);
+ }
+ await run('load(active,draft.id)');run('updateButtons()');
+ const end=elements.get('comment-end');
+ assert(!elements.get('comment-range').hidden);
+ assert.equal(end.value,'2');
+ assert.deepEqual(end.options.map(o=>[o.textContent,o.disabled]),[
+   ['第1章 新章节',false],['第2章 标题2',false],['第3章 标题3（未定稿）',true],['......',true]]);
+ end.value='1';await click('comment');assert.equal(run('state.commentary.end_chapter'),1);
+ elements.get('export-format').value='txt';
+ elements.get('export-scope').value='final';elements.get('export-scope').onchange();
+ const link=elements.get('export');
+ let prevented=false;
+ allowConfirm=false;link.onclick({preventDefault(){prevented=true;}});
+ assert(prevented && confirmations.at(-1).includes('第3章 标题3'));
+ assert.equal((await fetch(new URL(link.href,url))).status,400);
+ allowConfirm=true;link.onclick({preventDefault(){assert.fail();}});
+ const exported=await fetch(new URL(link.href,url));
+ assert(exported.ok);
+ const book=await exported.text();
+ assert(book.includes('章节正文4') && !book.includes('章节正文3') && !book.includes('新版本'));
  const importedSource=path.join(root,'异地项目.novelproj');
  fs.writeFileSync(importedSource,JSON.stringify({format:'novel-workshop-project',version:1,name:'异地项目',rules:'原电脑设定',style:'',chapters:[],drafts:[]}));
  await click('project-link');assert(elements.get('project-settings').open);

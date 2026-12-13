@@ -276,8 +276,10 @@ def validate_project(value):
             raise ValueError("invalid auto review")
         comment = value.get("commentary")
         if comment is not None:
-            if not isinstance(comment, dict) or set(comment) - {"body", "signature", "model", "persona", "messages", "created_at"}:
+            if not isinstance(comment, dict) or set(comment) - {"body", "signature", "model", "persona", "messages", "created_at", "end_chapter"}:
                 raise ValueError("invalid commentary")
+            if "end_chapter" in comment:
+                integer(comment["end_chapter"])
             text(comment["body"], 80000)
             text(comment["signature"], 64)
             text(comment["model"], 240)
@@ -324,8 +326,11 @@ def validate_project(value):
                 raise ValueError("invalid deleted chapter")
             integer(position)
         for draft in value["drafts"]:
-            if set(draft) - {"parent"} != {"id", "chapter", "body", "notes", "report", "writing_basis", "approved", "created"}:
+            if set(draft) - {"parent", "notes_saved"} != {"id", "chapter", "body", "notes", "report", "writing_basis", "approved", "created"}:
                 raise ValueError("invalid draft")
+            saved = draft.get("notes_saved", 0)
+            if type(saved) is not int or saved not in (0, 1):
+                raise ValueError("invalid ledger flag")
             identifier = integer(draft["id"])
             if identifier in drafts or integer(draft["chapter"]) not in chapters:
                 raise ValueError("invalid draft reference")
@@ -472,11 +477,12 @@ class ProjectStore:
                     db.execute("PRAGMA foreign_keys=ON")
                     db.executemany("INSERT INTO chapters(number,title,goal,tags,refs,canon,pacing,position) VALUES (:number,:title,:goal,:tags,:refs,:canon,:pacing,:position)", ({"position":None, **c} for c in content["chapters"]))
                     for original in content["drafts"]:
-                        draft = {"parent": None, **original}
+                        draft = {"parent": None, "notes_saved": 0, **original}
                         for key in ("report", "writing_basis"):
                             if draft[key] is not None:
                                 draft[key] = json.dumps(draft[key], ensure_ascii=False)
-                        db.execute("INSERT INTO drafts(id,chapter,body,notes,report,writing_basis,approved,created,parent) VALUES (:id,:chapter,:body,:notes,:report,:writing_basis,:approved,:created,:parent)", draft)
+                        db.execute("""INSERT INTO drafts(id,chapter,body,notes,notes_saved,report,writing_basis,approved,created,parent)
+                                      VALUES (:id,:chapter,:body,:notes,:notes_saved,:report,:writing_basis,:approved,:created,:parent)""", draft)
                     db.executemany("INSERT INTO settings VALUES (?,?)", [("rules", content["rules"]), ("style", content["style"]), ("review_requirements", content.get("review_requirements", "")),
                         ("chat_style", content.get("chat_style", "")),
                         ("writer_chat", writer_chat.encoded(content.get("writer_chat", writer_chat.empty()))),

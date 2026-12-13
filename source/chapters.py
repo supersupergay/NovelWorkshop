@@ -153,6 +153,10 @@ def remove(db, chapter, selected=None, confirmed_final=False):
     detach_versions(db, chapter, set(selected))
 
 
+def has_record(draft):
+    return bool(draft["approved"] or draft["notes_saved"] or draft["notes"])
+
+
 def detach_versions(db, chapter, removed):
     for key, raw in db.execute("SELECT key,value FROM settings WHERE key IN ('writer_chat','workspace')").fetchall():
         stored = json.loads(raw)
@@ -171,8 +175,10 @@ def detach_versions(db, chapter, removed):
             if composer:
                 composer["refs"] = [ref for ref in composer["refs"] if ref.get("version") not in removed]
             if stored["version"] in removed:
-                latest = db.execute("SELECT id,body,notes,approved,report FROM drafts WHERE chapter=? ORDER BY id DESC LIMIT 1", (chapter,)).fetchone()
-                notes = (latest["notes"] if latest["approved"] else json.loads(latest["report"] or "{}").get("notes", "")) if latest else ""
+                latest = db.execute("SELECT id,body,notes,notes_saved,approved,report FROM drafts WHERE chapter=? ORDER BY id DESC LIMIT 1", (chapter,)).fetchone()
+                notes = latest["notes"] if latest else ""
+                if latest and not has_record(latest):
+                    notes = json.loads(latest["report"] or "{}").get("notes", "")
                 stored.update(version=latest["id"] if latest else None, body=latest["body"] if latest else "",
                               notes=notes, instruction="")
         db.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(stored, ensure_ascii=False), key))

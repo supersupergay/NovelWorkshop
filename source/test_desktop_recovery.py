@@ -49,6 +49,19 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(state["manual_accept"])
         self.assertEqual(state["draft"]["body"], "原文")
 
+    def test_manual_ledger_save_preserves_workspace_and_other_page_edits(self):
+        self.act("save-project", workspace=dict(self.editor, notes="暂存台账"))
+        self.act("save-notes", number=1, version=self.version, workspace_notes="暂存台账", notes="手动保存")
+        state = novel.Workshop(self.root).state("main", 1)
+        self.assertEqual(state["workspace"]["notes"], "手动保存")
+        self.assertEqual(state["workspace"]["body"], self.editor["body"])
+        self.assertFalse(state["draft"]["approved"])
+        self.act("save-project", workspace=dict(self.editor, notes="另一页的修改"))
+        self.act("save-notes", number=1, version=self.version, workspace_notes="手动保存", notes="更新记录")
+        state = novel.Workshop(self.root).state("main", 1)
+        self.assertEqual(state["workspace"]["notes"], "另一页的修改")
+        self.assertEqual(state["draft"]["notes"], "更新记录")
+
     def test_legacy_snapshot_only_applies_to_matching_book(self):
         data = dict(self.app.backup("main"), workspace=self.editor)
         self.app.projects.save("main", data)
