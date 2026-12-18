@@ -21,7 +21,7 @@ const document={addEventListener:(name,fn)=>docEvents.set(name,fn),documentEleme
 document.documentElement.style.setProperty = function(name,value){ this[name]=value; };
 let url='', modelServer=null, modelCalls=0, reviewCalls=0, reviewMode='retry', readerFail=false, allowConfirm=true, confirmations=[], routes=[], paints=0;
 const intervals=[];
-const ctx=vm.createContext({document,localStorage:{getItem:()=>null,setItem:()=>{}},console,URL,URLSearchParams,Blob,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id;},clearInterval,requestAnimationFrame:fn=>setTimeout(()=>{paints++;fn();},0),getComputedStyle:()=>({}),confirm:message=>{confirmations.push(message);return allowConfirm;},window:{addEventListener:()=>{}},fetch:async(route,config={})=>{routes.push({route,body:elements.get("body").value,paints});return fetch(new URL(route,url),{...config,headers:{...config.headers,Origin:new URL(url).origin}});}});
+const ctx=vm.createContext({document,TextDecoder,localStorage:{getItem:()=>null,setItem:()=>{}},console,URL,URLSearchParams,Blob,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id;},clearInterval,requestAnimationFrame:fn=>setTimeout(()=>{paints++;fn();},0),getComputedStyle:()=>({}),confirm:message=>{confirmations.push(message);return allowConfirm;},window:{addEventListener:()=>{}},fetch:async(route,config={})=>{routes.push({route,body:elements.get("body").value,paints});return fetch(new URL(route,url),{...config,headers:{...config.headers,Origin:new URL(url).origin}});}});
 function run(code){return vm.runInContext(code,ctx);}
 async function wait(){for(let i=0;i<300;i++){if(!run('busy'))return;await new Promise(r=>setTimeout(r,10));}throw Error('UI operation timed out');}
 async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabled');await e.onclick();await wait();assert.notEqual(elements.get('status').dataset.tone,'error',elements.get('status').textContent);}
@@ -207,7 +207,11 @@ async function setAiFeatures(writing,review,comment){
  await elements.get('review-ai-style').onchange();
  modelServer=require('http').createServer((req,res)=>{let data='';req.on('data',part=>data+=part);req.on('end',()=>{
    const request=JSON.parse(data), input=JSON.parse(request.messages[1].content);let answer;
-   if(request.model==='writer' && input.question) {
+   const testing=input.task==='确认可以回复。';
+   assert(!elements.get('model-dots').hidden);
+   assert.equal(elements.get('stop-generation').hidden,testing);
+   if(testing) answer={body:JSON.stringify({body:'连接正常'})};
+   else if(request.model==='writer' && input.question) {
      assert.equal(input.references[0].text,'新版本');
      assert.equal(input.references[0].version,run('draft.id'));
      answer={reply:'聊天里的试写。',summary:'仅为试写'};
@@ -234,6 +238,8 @@ async function setAiFeatures(writing,review,comment){
  const base='http://127.0.0.1:'+modelServer.address().port+'/v1';
  async function configure(role,model){elements.get(role+'-provider').value='custom_endpoint';elements.get(role+'-protocol').value='chat';elements.get(role+'-base').value=base+'/arbitrary?route=chat';elements.get(role+'-model').value=model;await click(role+'-save');}
  await configure('writer','writer');
+ await click('writer-test');
+ assert(elements.get('model-dots').hidden && elements.get('stop-generation').hidden);
  elements.get('auto-review').checked=false;elements.get('auto-review').onchange();await wait();
  elements.get('refs').value='3，9';await click('save-card');
  await click('generate');
@@ -276,7 +282,8 @@ async function setAiFeatures(writing,review,comment){
  readerFail=true;elements.get('comment-reply').value='失败时不要丢掉这条输入';await elements.get('send-comment-reply').onclick();await wait();assert.equal(elements.get('status').dataset.tone,'error');assert.equal(elements.get('comment-reply').value,'失败时不要丢掉这条输入');assert.equal(run('state.commentary.messages.length'),2);readerFail=false;
  const deleteCount=()=>routes.filter(r=>r.route.startsWith('action/delete-comment?')).length;
  const beforeDelete=deleteCount();allowConfirm=false;elements.get('delete-comment').onclick();assert.equal(deleteCount(),beforeDelete);assert(run('state.commentary'));assert(confirmations.at(-1).includes('确定删除'));
- allowConfirm=true;await click('delete-comment');assert.equal(deleteCount(),beforeDelete+1);assert.equal(run('state.commentary'),null);assert.equal(elements.get('commentary-reply-area').hidden,true);assert.equal(elements.get('comment-reply').value,'');assert.equal(elements.get('commentary-discussion').children.length,0);assert.equal(elements.get('commentator-persona').value,'一位直率的老编辑');assert.equal(elements.get('body').value,'来自创作助手的修订正文。');
+ elements.get('comment-menu').open=true;
+ allowConfirm=true;await click('delete-comment');assert(!elements.get('comment-menu').open);assert.equal(deleteCount(),beforeDelete+1);assert.equal(run('state.commentary'),null);assert.equal(elements.get('commentary-reply-area').hidden,true);assert.equal(elements.get('comment-reply').value,'');assert.equal(elements.get('commentary-discussion').children.length,0);assert.equal(elements.get('commentator-persona').value,'一位直率的老编辑');assert.equal(elements.get('body').value,'来自创作助手的修订正文。');
  await run('load(active,draft.id)');run('updateButtons()');assert.equal(elements.get('commentary-reply-area').hidden,true);
  await click('comment');
  const callsBefore=modelCalls;
@@ -292,9 +299,9 @@ async function setAiFeatures(writing,review,comment){
  await click('chat-send');
  assert(elements.get('input-preview').open);
  assert.equal(run('conversation().turns.length'),0);
- assert.notEqual(elements.get('status').textContent,'创作助手正在回复...');
+ assert.notEqual(elements.get('status').textContent,'创作助手正在回复');
  const replyDone=elements.get('preview-confirm').onclick();
- for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'创作助手正在回复...');
+ for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'创作助手正在回复');
  await replyDone;
  for(const id of ['status','work-status','chat-status']) assert.equal(elements.get(id).textContent,'对话已保存');
  assert.equal(run('statusText("服务失败。可以重试。")'),'服务失败。可以重试');
@@ -309,6 +316,7 @@ async function setAiFeatures(writing,review,comment){
      await click(button);
      assert.equal(elements.get('status').textContent,before);
      assert.equal(elements.get('work-status').textContent,before);
+     assert.equal(elements.get('preview-title').textContent,'当前参考');
      const headings=elements.get('preview-content').children.map(box=>box.children[0].textContent);
      assert.equal(headings.includes('本次改稿底稿'),button==='revision-preview');
      assert.equal(headings.some(text=>text.startsWith('相关聊天')),includesChat);
@@ -316,6 +324,17 @@ async function setAiFeatures(writing,review,comment){
      await click('preview-close');
    }
  }
+ // The textarea normalizes CRLF. Pinned excerpts address original Unicode code points.
+ const converted=run(`(() => {
+   const original=draft, previous=selectedRanges;
+   draft={...draft,body:"甲😀\\r\\n乙丙"};
+   selectedRanges=[[1,4],[5,6]];
+   const result=selectionReferences().map(ref=>[ref.start,ref.text]);
+   selectedRanges=previous;
+   draft=original;
+   return JSON.stringify(result);
+ })()`);
+ assert.deepEqual(JSON.parse(converted),[[1,'😀\r\n'],[5,'丙']]);
  const chapterGroups=elements.get('chat-log').children.filter(node=>node.className==='turn-chapter');
  assert.deepEqual(chapterGroups.map(node=>node.textContent),['第 1 章']);
  const citations=elements.get('chat-log').querySelectorAll('button');
@@ -328,7 +347,9 @@ async function setAiFeatures(writing,review,comment){
  assert.equal(elements.get('chat-input').value,'继续讨论');
  assert.equal(modelCalls,callsBeforeCiting);
  assert.equal(run('state.versions.length'),versionCount);
+ elements.get('chat-menu').open=true;
  await click('chat-clear');
+ assert(!elements.get('chat-menu').open);
  assert.equal(run('conversation().turns.length'),0);
  assert.equal(elements.get('body').value,'新版本');
  elements.get('diff-base').value=run('state.versions[1].id');

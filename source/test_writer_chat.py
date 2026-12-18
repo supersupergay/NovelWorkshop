@@ -220,6 +220,60 @@ class WriterChatTests(unittest.TestCase):
             self.act("selection", token=preview["token"], **data)
         projects.validate_project(self.app.backup("main"))
 
+    def test_multiple_selections_one_request_one_version_preserving_gaps(self):
+        self.card(3)
+        original = "🌙她停下。\r\n　她停下。门外，她停下。\n雨停。 "
+        old = self.manuscript(3, original)
+        latest = self.manuscript(3, "后来写的稿件")
+        def ref(start, text):
+            return dict(kind="selection", chapter=3, version=old, start=start, text=text)
+        ranges = [ref(original.index("雨"), "雨停。"), ref(original.rindex("她"), "她停下。"),
+                  ref(1, "她停下。")]
+        data = dict(number=3, version=old, selections=ranges)
+        preview = self.act("revision-preview", operation="selection", **data)
+        items = preview["payload"]["context"]["replacement_ranges"]
+        self.assertEqual([part["start"] for part in items], [1, original.rindex("她"), original.index("雨")])
+        self.assertEqual([part["id"] for part in items], ["1", "2", "3"])
+        with self.assertRaisesRegex(novel.AppError, "已变化"):
+            self.act("selection", token=preview["token"], **dict(data, selections=ranges[:2]))
+        edits = [{"id":"3", "text":"雨歇了。"}, {"id":"1", "text":"　她收住脚。"}, {"id":"2", "text":""}]
+        with patch.object(novel, "call_model", return_value={"edits":edits}) as model:
+            result = self.act("selection", token=preview["token"], **data)
+            model.assert_called_once()
+            self.assertEqual(model.call_args.args[3], preview["payload"])
+            self.assertEqual(model.call_args.args[4], novel.EDITS_SCHEMA)
+        state = self.app.state("main", 3)
+        self.assertEqual(state["draft"]["body"], "🌙　她收住脚。\r\n　她停下。门外，她停下。\n雨歇了。 ")
+        self.assertGreater(result["version"], latest)
+        self.assertEqual(len(state["versions"]), 3)
+        self.assertEqual(self.app.state("main", 3, old)["draft"]["body"], original)
+        projects.validate_project(self.app.backup("main"))
+
+    def test_invalid_or_unchanged_selection_batch_never_writes(self):
+        self.card(1)
+        version = self.manuscript(1, "甲乙丙丁")
+        first = dict(kind="selection", chapter=1, version=version, start=0, text="甲乙")
+        second = dict(first, start=3, text="丁")
+        data = dict(number=1, version=version, selections=[first, second])
+        for invalid in ([], [first, first], [first, dict(second, start=1, text="乙丙")],
+                        [first, dict(second, text="丙")], [first, dict(second, version=version+1)],
+                        [first, dict(second, chapter=2)]):
+            with self.subTest(invalid=invalid), self.assertRaises(novel.AppError):
+                self.act("selection", **dict(data, selections=invalid))
+        self.assertFalse(self.calls)
+        edit = {"id":"1", "text":"修改"}
+        for edits in ([edit], [edit, edit], [edit, {"id":"3", "text":""}],
+                      [edit, {"id":"2", "text":"  "}], [edit, {"id":"2", "text":"字"*80000}]):
+            with patch.object(novel, "call_model", return_value={"edits":edits}), self.assertRaises(novel.AppError):
+                self.act("selection", **data)
+        with patch.object(novel, "call_model", return_value={"edits":[{"id":"1","text":""}, {"id":"2","text":"丁"}]}):
+            self.assertTrue(self.act("selection", **data)["unchanged"])
+        with patch.object(novel, "call_model", return_value={"body":"甲乙"}):
+            self.assertTrue(self.act("selection", number=1, version=version, selection=first)["unchanged"])
+        state = self.app.state("main", 1)
+        self.assertEqual(len(state["versions"]), 1)
+        self.assertEqual(state["draft"]["body"], "甲乙丙丁")
+
     def test_author_generates_using_named_chapter_from_older_history(self):
         self.card(3)
         self.card(12)
