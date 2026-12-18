@@ -19,40 +19,54 @@ function paintPending() {
   }
 }
 function addRef(ref, label) {
-  if (chatRequest || aiFeatures().writer === "none") return;
   if (label) ref.label = label;
-  if (!pendingRefs.some(old => JSON.stringify(old) === JSON.stringify(ref))) pendingRefs.push(ref);
+  addReferences([ref]);
+}
+function addReferences(refs) {
+  if (chatRequest || aiFeatures().writer === "none") return;
+  const additions = refs.filter(ref => !pendingRefs.some(old => JSON.stringify(old) === JSON.stringify(ref)));
+  if (pendingRefs.length + additions.length > 64) {
+    status("每轮最多引用 64 项资料，请减少选段或移除部分引用。", true);
+    return;
+  }
+  pendingRefs.push(...additions);
   paintPending();
   switchPanel("chat");
   $("chat-input").focus();
 }
-function selectedReference() {
-  const area = $("body");
-  if (!draft || draftChanged() || area.selectionStart === area.selectionEnd) return null;
-  // Textareas normalize Windows line endings and count UTF-16 units. Store the
-  // selected range against the immutable original, in Unicode code points.
-  let visible = 0, position = 0, start = null, pieces = [];
+function selectionReferences() {
+  if (!draft || draftChanged() || !selectedRanges.length) return [];
+  // Textarea offsets count UTF-16 units after newline normalization. Map all
+  // ranges in one pass to Unicode code points in the immutable manuscript.
+  const refs = [];
+  let visible = 0, position = 0, index = 0, start = null, pieces = [];
   for (const [piece] of draft.body.matchAll(/\r\n|[\s\S]/gu)) {
-    if (visible >= area.selectionEnd) break;
-    if (visible >= area.selectionStart) {
+    const [left, right] = selectedRanges[index];
+    if (visible >= left) {
       start ??= position;
       pieces.push(piece);
     }
     visible += piece === "\r\n" ? 1 : piece.length;
     position += piece === "\r\n" ? 2 : 1;
+    if (visible >= right) {
+      const text = pieces.join("");
+      if (text.trim()) refs.push({kind:"selection", chapter:active, version:draft.id, start, text});
+      if (++index === selectedRanges.length) break;
+      start = null;
+      pieces = [];
+    }
   }
-  const text = pieces.join("");
-  return text.trim() ? {kind:"selection", chapter:active, version:draft.id, start, text} : null;
+  return refs;
 }
-function currentRef(kind) {
+$("chat-version").onclick = () => {
   if (!draft || draftChanged()) { status("请先保存正文为新版本，再引用。", true); return; }
-  const ref = kind === "selection" ? selectedReference() : {kind, chapter:active, version:draft.id};
-  if (!ref) { status("请先在正文中选中要引用的文字。", true); return; }
-  addRef(ref);
-}
-$("chat-version").onclick = () => currentRef("draft");
-$("chat-selection").onmousedown = event => event.preventDefault();
-$("chat-selection").onclick = () => currentRef("selection");
+  addRef({kind:"draft", chapter:active, version:draft.id});
+};
+$("chat-selection").onclick = () => {
+  const refs = selectionReferences();
+  if (!refs.length) { status("请先在正文中选中要引用的文字。", true); return; }
+  addReferences(refs);
+};
 $("chat-card").onclick = () => {
   if (cardChanged()) { status("请先保存章节卡再引用。", true); return; }
   if ($("card-editor").open) $("card-editor").close();
@@ -187,6 +201,7 @@ function paintChat() {
 }
 function showPreview(preview, title, callback, confirmLabel=title) {
   previewAction = callback;
+  $("preview-title").textContent = preview.payload.context && !callback ? "当前参考" : "本次参考";
   $("preview-meta").textContent = title + " · " + preview.model + " · 预计输入 " + preview.characters + " 字符（额度 " + preview.limit + "）";
   const skipped = $("preview-skipped-refs");
   skipped.hidden = !preview.skipped_refs?.length;
@@ -202,6 +217,7 @@ function showPreview(preview, title, callback, confirmLabel=title) {
     for (const source of c.sources) box.append(details((source.status || "定稿") + "参考 · 第 " + source.chapter + " 章 · 稿件 #" + source.version, source));
     if (p.previous_draft) box.append(details("本次改稿底稿", p.previous_draft));
     if (c.replacement_range) box.append(details("替换选段", c.replacement_range.text));
+    for (const range of c.replacement_ranges || []) box.append(details("选段 " + range.id, range.text));
     if (p.revision_instruction) box.append(details("本次写作要求", p.revision_instruction));
   }
   for (const ref of c.references || []) box.append(details("明确引用 · " + ref.label, ref.text));
@@ -225,7 +241,8 @@ function updateChatButtons() {
   for (const cite of $("chat-log").querySelectorAll("button")) cite.disabled = locked || Boolean(chatRequest);
   $("personalize").disabled = $("chat-clear").disabled = locked;
   $("chat-card").disabled = locked || !active;
-  $("chat-version").disabled = $("chat-selection").disabled = locked || !draft;
+  $("chat-version").disabled = locked || !draft;
+  showSelectionTools();
   $("revision-preview").disabled = $("revise-selection").disabled = locked || !draft || aiFeatures().writer !== "write";
   $("write-preview").disabled = locked || !active || aiFeatures().writer !== "write";
 }
@@ -244,6 +261,7 @@ async function sendChat(show) {
   function finish() {
     if (pendingRequests.get(requestedProject) === ticket) pendingRequests.delete(requestedProject);
     if (ticket === chatRequest) { chatRequest = null; renderStatus(); updateChatButtons(); paintPending(); }
+    void drainProjectSaves();
   }
   function chatFailed(error) {
     if (!current()) return;
@@ -304,6 +322,7 @@ $("chat-clear").onclick = () => {
   if (!confirm("确定清空本书整段创作助手聊天？对话、摘要、待发引用和等待中的回复都将清除。已保存的稿件版本仍可查看。")) return;
   return task("清空本书聊天……", async () => {
     state.writer_chat = await action("chat-clear", {confirmed:true, epoch:conversation().epoch});
+    $("chat-menu").open = false;
     paintChat();
     status("本书创作助手聊天已清空。");
   });

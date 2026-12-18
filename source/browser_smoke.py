@@ -54,10 +54,21 @@ def paused_model():
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            assert request.get("stream") and "response_format" not in request
+            assert request.get("stream")
+            ranges = json.loads(request["messages"][-1]["content"])["context"].get("replacement_ranges")
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            if ranges:
+                assert [item["text"] for item in ranges] == ["纸上", "一行"]
+                edits = [{"id":"1", "text":"信笺上"}, {"id":"2", "text":"两行"}]
+                output = json.dumps({"edits": edits}, ensure_ascii=False)
+                for index in range(0, len(output), 5):
+                    data = {"choices":[{"delta":{"content":output[index:index + 5]}}]}
+                    self.wfile.write(("data: " + json.dumps(data) + "\n\n").encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
+            assert "response_format" not in request
             data = {"choices":[{"delta":{"content":"尚未提交的片段"}}]}
             self.wfile.write(("data: " + json.dumps(data) + "\n\n").encode())
             self.wfile.flush()
@@ -72,6 +83,150 @@ def paused_model():
         model.shutdown()
         model.server_close()
         thread.join()
+
+
+def check_selection_and_menus(page):
+    page.locator("#settings-link").click()
+    page.locator("#ai-write").check()
+    page.locator("#ai-review").check()
+    page.wait_for_function("() => !preferenceWrites.size")
+    page.locator("#home-link").click()
+    page.locator("#tab-review").click()
+    for button, checkbox in (("write-preview", "use-chat"), ("revision-preview", "revision-use-chat")):
+        link = page.locator("#" + button).bounding_box()
+        check = page.locator("#" + checkbox).bounding_box()
+        assert link["x"] > check["x"] and link["y"] <= check["y"] + check["height"]/2 <= link["y"] + link["height"]
+    page.locator("#export-menu summary").click()
+    page.locator("#export-indent").check()
+    expect(page.locator("#export-menu .popover")).to_be_visible()
+    page.locator("#current-chapter").click()
+    expect(page.locator("#export-menu .popover")).to_be_hidden()
+    page.locator("#tab-chat").click()
+    page.locator("#chat-menu summary").click()
+    page.locator("#chat-input").click()
+    expect(page.locator("#chat-menu .popover")).to_be_hidden()
+    page.locator("#tab-review").click()
+
+    area = page.locator("#body")
+    area.fill("第一段的文字。\n中间留白。\n第三段的文字。\n" * 35)
+    page.locator("#manual").click()
+    page.wait_for_function("() => !busy")
+    area.evaluate("el => el.scrollTop = 0")
+    rect = area.bounding_box()
+    line = area.evaluate("el => parseFloat(getComputedStyle(el).lineHeight)")
+    def drag(row, length, start=1):
+        y = rect["y"] + line * (row + 0.5)
+        page.mouse.move(rect["x"] + start, y)
+        page.mouse.down()
+        page.mouse.move(rect["x"] + length, y, steps=5)
+        expect(button).to_be_visible()
+        during_drag = button.bounding_box()
+        page.mouse.up()
+        assert button.bounding_box() == during_drag
+
+    button = page.locator("#chat-selection")
+    expect(button).to_be_hidden()
+    original = area.input_value()
+    drag(2, 65)
+    expect(button).to_be_visible()
+    position = button.bounding_box()
+    assert abs(position["x"] + position["width"]/2 - (rect["x"] + rect["width"]/2)) < 2
+    assert rect["y"] <= position["y"] + position["height"]/2 < rect["y"] + line
+    page.keyboard.down("Control")
+    drag(2, 92, start=30)
+    assert area.input_value() == original
+    assert button.bounding_box() == position
+    drag(0, 52)
+    page.keyboard.up("Control")
+    assert button.bounding_box() == position
+    copied = area.evaluate("""el => {
+        const clipboardData = new DataTransfer();
+        el.dispatchEvent(new ClipboardEvent("copy", {clipboardData, cancelable:true}));
+        return clipboardData.getData("text/plain");
+    }""")
+    page.locator("#instruction").click()
+    highlights = page.locator("#selection-marks mark")
+    expect(highlights).to_have_count(2)
+    excerpts = highlights.all_text_contents()
+    assert copied == "\n".join(excerpts)
+    assert excerpts[0].startswith("第一") and excerpts[1].startswith("第三")
+    expect(page.locator("#word-count")).to_contain_text(f"选中 {sum(map(len, excerpts))} ")
+    area.evaluate("el => el.scrollTop = 300")
+    page.wait_for_function("() => $('selection-marks').scrollTop === 300")
+    assert button.bounding_box() == position
+    button.click()
+    assert page.evaluate("pendingRefs.map(ref => ref.text)") == excerpts
+    expect(highlights).to_have_count(2)
+    for _ in excerpts:
+        page.locator("#chat-refs button").first.click()
+    page.locator("#version").select_option(index=1)
+    page.wait_for_function("() => !busy")
+    expect(highlights).to_have_count(0)
+    expect(button).to_be_hidden()
+    area.press("Control+a")
+    expect(button).to_be_enabled()
+    page.locator("#chapters .chapter").first.click()
+    expect(page.locator("#current-chapter")).to_have_text("1")
+    expect(button).to_be_hidden()
+    page.locator("#settings-link").click()
+    page.locator("#ai-none").check()
+    page.locator("#ai-review").uncheck()
+    page.wait_for_function("() => !preferenceWrites.size")
+    page.locator("#home-link").click()
+
+
+def check_writing_desk(page, root):
+    area = page.locator("#body")
+    expect(page.locator("#card-trigger-dirty")).to_be_visible()
+    page.locator("#go-card").click()
+    expect(page.locator("#card-editor")).to_be_visible()
+    expect(page.locator("#card-editor input[type=number]")).to_have_count(0)
+    page.locator("#goal").fill("留白")
+    page.locator("#close-card-editor").click()
+    body = "　　纸上的一行字。\n" * 80
+    area.fill(body)
+    page.locator("#settings-link").click()
+    before = page.locator("#status").inner_text()
+    page.keyboard.press("Control+s")
+    notice = page.locator("#save-status")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("项目已保存")
+    expect(page.locator("#status")).to_have_text(before)
+    snapshot = json.loads(next(root.glob("*.novelproj")).read_text(encoding="utf-8"))
+    assert snapshot["chapters"][0]["goal"] == "留白" and snapshot["drafts"][0]["body"] == body
+    page.locator("#home-link").click()
+    expect(page.locator("#current-chapter")).to_have_text("1")
+    expect(page.locator(".chapter-name")).to_have_text("")
+    expect(page.locator("#card-trigger-dirty")).to_be_hidden()
+    paper = page.locator(".paper")
+    for side in ("library", "inspector"):
+        before = paper.bounding_box()["width"]
+        page.locator("#toggle-" + side).click()
+        page.wait_for_function("() => !$('workspace').dataset.animating")
+        assert paper.bounding_box()["width"] > before
+    expect(page.locator("#chapter-search")).to_be_hidden()
+    expect(page.locator(".chapter-no")).to_be_visible()
+    expect(page.locator(".library-links button:visible")).to_have_count(3)
+    assert page.locator("#inspector").bounding_box()["width"] == 0
+    page.locator("#go-ledger").click()
+    expect(page.locator("#ledger-panel")).to_be_visible()
+    page.locator("#toggle-library").click()
+    page.wait_for_function("() => !$('workspace').dataset.animating")
+    rect = area.bounding_box()
+    assert abs(rect["x"] + rect["width"] - sum(paper.bounding_box()[k] for k in ("x", "width"))) < 3
+    area.evaluate("el => el.scrollTop = 80")
+    expect(area).to_have_attribute("data-scrolling", "true")
+    page.mouse.move(rect["x"] + rect["width"] - 2, rect["y"] + 20)
+    page.wait_for_function("() => overScrollbar")
+    page.mouse.move(rect["x"] + 30, rect["y"] + 20)
+    page.wait_for_function("() => !$('body').dataset.scrolling", timeout=5000)
+    expect(notice).to_be_hidden()
+    page.locator("#new-card").click()
+    page.locator("#close-card-editor").click()
+    area.fill("无标题的第二章。")
+    page.locator("#manual").click()
+    expect(page.locator("#current-chapter")).to_have_text("2")
+    expect(area).to_have_value("无标题的第二章。")
 
 
 def main():
@@ -109,6 +264,8 @@ def main():
             page.locator("#home-link").click()
             for control in ("tab-review", "tab-chat", "open-commentary"):
                 expect(page.locator("#" + control)).to_be_hidden()
+            check_writing_desk(page, root)
+            check_selection_and_menus(page)
             page.locator("#project-link").first.click()
             page.locator("#project-new").click()
             page.locator("#project-name").fill("回归小说")
@@ -151,7 +308,10 @@ def main():
             page.locator("#tab-ledger").click()
             page.locator("#override").uncheck()
             page.wait_for_function("() => !busy && !state.manual_accept")
-            page.locator("#tab-review").click()
+            page.locator("#toggle-inspector").click()
+            page.locator("#go-review").click()
+            expect(page.locator("#review-panel")).to_be_visible()
+            page.wait_for_function("() => !$('workspace').dataset.animating")
             paper_before = page.locator(".paper").bounding_box()
             page.locator("#open-card-editor").click()
             expect(page.locator("#card-editor")).to_be_visible()
@@ -163,14 +323,16 @@ def main():
             expect(page.locator("#status")).to_contain_text("章节卡已保存")
             expect(page.locator("#card-editor")).to_be_hidden()
             page.locator("#open-card-editor").click()
-            expect(page.locator("#card-number-field")).to_be_hidden()
+            expect(page.locator("#number")).to_be_hidden()
             page.locator("#close-card-editor").click()
             page.locator("#chapters .chapter-more").first.click()
             page.locator("#insert-after").click()
             expect(page.locator("#number")).to_have_value("2")
-            page.locator("#title").fill("从目录插入的空章")
+            expect(page.locator("#title")).to_have_value("")
             page.locator("#save-card").click()
             expect(page.locator("#chapter-count")).to_have_text("2")
+            expect(page.locator("#current-chapter")).to_have_text("2")
+            expect(page.locator("#card-trigger-dirty")).to_be_hidden()
             page.locator("#chapters .chapter-more").last.click()
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator("#delete-chapter").click()
@@ -178,7 +340,7 @@ def main():
             page.locator("#chapters .chapter").first.click()
             page.locator("#body").fill("纸上有一行字。")
             page.locator("#body").press("Control+s")
-            expect(page.locator("#status")).to_contain_text("正文已保存为新版本")
+            expect(page.locator("#save-status")).to_contain_text("正文已保存为新版本")
             # A failed first or second read must leave the visible book as the write target.
             current = page.evaluate("project")
             for failure in (1, 2):
@@ -237,6 +399,12 @@ def main():
                 state.commentary = {body:"读完后，最难忘的是那行字。", messages:[]};
                 paintCommentary();
             }""")
+            menu = page.locator("#comment-menu summary")
+            expect(menu).to_have_css("border-top-width", "0px")
+            menu.click()
+            expect(page.locator("#delete-comment")).to_be_visible()
+            page.locator("#commentary-body").click()
+            expect(page.locator("#delete-comment")).to_be_hidden()
             letter = page.locator("#commentary-letter")
             handle = page.locator("#letter-resize")
             assert handle.evaluate("el => getComputedStyle(el,'::before').content === 'none'")
@@ -387,6 +555,7 @@ def main():
             expect(other.locator("#local-intro")).to_be_hidden()
             other.locator("#project-link").first.click()
             other.locator("#project-select").select_option(project)
+            expect(other.locator("#project-settings")).to_be_hidden()
             expect(other.locator("#body")).to_have_value("纸上有一行字。")
             other.locator("#body").fill("另一页的未保存修改")
             page.locator("#chapters .chapter-more").first.click()
@@ -397,10 +566,17 @@ def main():
             expect(page.locator("#move-chapter-dialog")).to_be_hidden()
             expect(page.locator("#number")).to_have_value("3")
             expect(other.locator("#number")).to_have_value("1")
-            for tab in (page, other):
+            # A busy tab defers autosave. Wait for both editors to settle and
+            # verify the write in each tab before inspecting the files.
+            for tab, body in ((page, "纸上有一行字。"), (other, "另一页的未保存修改")):
+                tab.wait_for_function("() => !busy && !savingProjects.has(project)")
+                assert tab.evaluate("project") == project
+                expect(tab.locator("#body")).to_have_value(body)
                 tab.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
+                expect(tab.locator("#autosave-state")).to_contain_text("自动保存完成")
             snapshots = [json.loads(p.read_text(encoding="utf-8")) for p in book_directory.glob("*自动保存.novelproj")]
-            assert {s["workspace"]["body"] for s in snapshots} == {"纸上有一行字。","另一页的未保存修改"}
+            bodies = {s["workspace"]["body"] for s in snapshots}
+            assert bodies == {"纸上有一行字。","另一页的未保存修改"}, bodies
             assert all(s["workspace"]["number"] == "3" for s in snapshots)
             other.close()
             open_writer_profile(page)
@@ -420,16 +596,48 @@ def main():
                 expect(page.locator("#status")).to_contain_text("设置已应用")
                 expect(page.locator("#writer-base")).to_have_value(model_url)
                 page.locator("#home-link").click()
+                page.locator("#tab-review").click()
+                for button in ("write-preview", "revision-preview"):
+                    page.locator("#" + button).click()
+                    expect(page.locator("#preview-title")).to_have_text("当前参考")
+                    page.locator("#preview-close").click()
+                page.locator("#auto-review").uncheck()
+                page.evaluate("""() => {
+                    const area = $("body");
+                    area.focus();
+                    heldRanges = [[0, 2]];
+                    area.setSelectionRange(3, 5);
+                    readBodySelection();
+                }""")
+                page.locator("#revision-preview").click()
+                expect(page.locator("#preview-meta")).to_contain_text("2 处选段")
+                expect(page.locator("#preview-content summary")).to_contain_text(["选段 1", "选段 2"])
+                page.locator("#preview-close").click()
+                page.locator("#revise-selection").click()
+                expect(page.locator("#preview-meta")).to_contain_text("2 处选段")
+                page.locator("#preview-confirm").click()
+                expect(page.locator("#body")).to_have_value("信笺上有两行字。")
+                expect(page.locator("#chat-selection")).to_be_hidden()
+                expect(page.locator("#stream-text")).to_have_text("选段 1 信笺上 选段 2 两行")
+                expect(page.locator("#version option")).to_have_count(2)
+                page.locator("#tab-chat").click()
                 page.locator("#generate").click()
                 page.locator("#preview-confirm").click()
                 expect(page.locator("#stream-text")).to_contain_text("尚未提交的片段")
                 composer.fill("等待生成时的想法")
                 page.locator("#next-plan summary").click()
                 page.locator("#next-title").fill("下一章构想")
-                page.locator("#stream-cancel").click()
+                expect(page.locator("#model-dots")).to_be_visible()
+                expect(page.locator("#stream-cancel")).to_be_enabled()
+                page.keyboard.press("Control+s")
+                assert page.evaluate("projectSaves.length") == 1
+                page.locator("#stop-generation").click()
+                expect(page.locator("#save-status")).to_contain_text("项目已保存")
+                expect(page.locator("#stop-generation")).to_be_hidden()
+                expect(page.locator("#model-dots")).to_be_hidden()
                 expect(page.locator("#status")).to_contain_text("停止")
-                expect(page.locator("#version option")).to_have_count(1)
-                expect(page.locator("#body")).to_have_value("纸上有一行字。")
+                expect(page.locator("#version option")).to_have_count(2)
+                expect(page.locator("#body")).to_have_value("信笺上有两行字。")
                 expect(composer).to_have_value("等待生成时的想法")
                 expect(page.locator("#next-title")).to_have_value("下一章构想")
             if os.name == "nt":
@@ -444,7 +652,7 @@ def main():
                 expect(page.locator("#writer-key-state")).to_contain_text("密钥已配置")
                 page.locator("#project-link").click()
                 page.locator("#project-save").click()
-                expect(page.locator("#status")).to_contain_text(".novelproj")
+                expect(page.locator("#save-status")).to_contain_text(".novelproj")
                 page.locator("#close-project-settings").click()
                 assert all("synthetic-ui-credential" not in p.read_text(encoding="utf-8") for p in book_directory.glob("*.novelproj"))
             expect(page.locator("#stream-text")).to_contain_text("尚未提交的片段")
@@ -466,7 +674,7 @@ def main():
             expect(page.locator("html")).to_have_attribute("data-night-palette","blue")
             page.locator("#project-link").first.click()
             page.locator("#project-select").select_option(project)
-            expect(page.locator("#body")).to_have_value("纸上有一行字。")
+            expect(page.locator("#body")).to_have_value("信笺上有两行字。")
             if os.name == "nt":
                 open_writer_profile(page)
                 expect(page.locator("#writer-key-state")).to_contain_text("密钥已配置")

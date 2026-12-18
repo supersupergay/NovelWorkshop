@@ -56,7 +56,6 @@ function canNavigate() {
 function updateButtons() {
   const {writer,review,comment} = aiFeatures();
   for (const color of nightColors) $("night-" + color).disabled = busy;
-  if (busy) $("selection-bar").hidden = true;
   for (const id of buttonIds) $(id).disabled = busy;
   $("version").disabled = busy || !draft;
   $("save-notes").disabled = busy || !draft;
@@ -75,7 +74,7 @@ function updateButtons() {
   $("compare").disabled = busy || (state.versions?.length ?? 0) < 2;
   for (const id of ["next-title","next-goal"]) $(id).disabled = !project;
   $("use-next").disabled = busy || !project;
-  $("open-card-editor").disabled = busy || !project;
+  $("go-card").disabled = $("open-card-editor").disabled = busy || !project;
   $("move-chapter").disabled = busy || chapterAction === null;
   $("delete-chapter").disabled = busy || chapterAction === null || Boolean(chapterAction.latest);
   $("body").disabled = false;
@@ -89,14 +88,14 @@ function updateButtons() {
   if (!busy) {
     const same = active !== null && cardInput().number === displayed(active);
     $("generate").disabled = !same || writer !== "write";
-    $("manual").disabled = !same;
+    $("manual").disabled = !project;
     $("approve").disabled = !same || !draft;
     $("review").disabled = $("approve").disabled || !review;
     $("revise").disabled = $("approve").disabled || writer !== "write";
   }
   const reason = busy ? "正在处理，请稍候。" : active === null ? "请先保存章节卡。" : !draft ? "请先保存一个正文版本。" : "";
   $("write-disabled-reason").hidden = !$("manual").disabled && (writer !== "write" || !$("generate").disabled);
-  $("write-disabled-reason").textContent = busy ? "正在处理，请稍候。" : "请先保存章节卡。";
+  $("write-disabled-reason").textContent = busy ? "正在处理，请稍候。" : "使用 AI 生成正文前请先保存章节卡。";
   $("review-disabled-reason").textContent = $("review").disabled ? reason : "";
   $("approve-disabled-reason").textContent = $("approve").disabled ? reason : "";
   $("reply-reason").textContent = !$("send-comment-reply").disabled ? "" : busy ? "正在处理，请稍候。" :
@@ -121,6 +120,26 @@ function closeStreamPreview() {
   $("stream-panel").open = false;
 }
 $("stream-close").onclick = closeStreamPreview;
+// Show each complete edit as it arrives. Only the server validates and applies edits.
+function selectionPreview(selections) {
+  let object = "", quoted = false, escaped = false;
+  return delta => {
+    for (const char of delta) {
+      if (escaped) escaped = false;
+      else if (quoted && char === "\\") escaped = true;
+      else if (char === '"') quoted = !quoted;
+      else if (!quoted && char === "{") object = "";
+      object += char;
+      if (quoted || char !== "}") continue;
+      let edit;
+      try { edit = JSON.parse(object); } catch { continue; }
+      const original = selections[Number(edit.id) - 1];
+      if (!original || typeof edit.text !== "string") continue;
+      const text = !edit.text || edit.text === original.text ? "保留原文" : edit.text;
+      $("stream-text").append(document.createTextNode("选段 " + edit.id + "\n" + text + "\n\n"));
+    }
+  };
+}
 async function action(name, data) {
   if (!displayedLocation || displayedLocation.project !== project)
     throw Error("项目尚未加载完成，请刷新后重试。");
@@ -130,47 +149,75 @@ async function action(name, data) {
     const pending = preferenceWrites.get("ai_features");
     if (pending) await pending.done;
   }
-  if (!["generate","revise","selection","comment","comment-reply"].includes(name) || !$("stream-enable").checked)
+  const canPreview = ["generate","revise","selection","comment","comment-reply"].includes(name);
+  if (!canPreview && !["chat-send","review","test-provider"].includes(name))
     return request("action/" + name, payload, {project:owner.project});
+  const preview = canPreview && $("stream-enable").checked;
   const id = globalThis.crypto?.randomUUID?.() ?? (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
-  liveStream = id;
-  streamOwner = owner;
-  $("stream-text").textContent = "";
-  $("stream-preview").hidden = false;
-  $("stream-panel").open = true;
-  $("stream-cancel").disabled = true;
+  const model = {id, test:name === "test-provider", project:owner.project};
+  const ticket = name === "chat-send" && pendingRequests.get(owner.project);
+  if (ticket) ticket.model = model;
+  else foregroundModel = model;
+  renderStatus();
+  if (preview) {
+    liveStream = model;
+    streamOwner = owner;
+    $("stream-text").textContent = "";
+    $("stream-preview").hidden = false;
+    $("stream-panel").open = true;
+    $("stream-cancel").disabled = true;
+  }
   try {
+    if (model.test) return await request("action/" + name, payload, {project:owner.project});
     const response = await fetch("action/" + name + "?" + new URLSearchParams({project:owner.project}), {
       method:"POST", headers:{"Content-Type":"application/json", Accept:"text/event-stream"},
-      body:JSON.stringify({...payload, stream_id:id})
+      body:JSON.stringify({...payload, stream_id:id, preview})
     });
     if (!response.ok) throw Error((await response.json()).error || "生成失败。");
     const reader = response.body.getReader(), decoder = new TextDecoder();
+    const showEdits = data.selections ? selectionPreview(data.selections) : null;
     let buffer = "";
     try {
       while (true) {
         const {done,value} = await reader.read();
-        if (done) throw Error("生成连接已中断，已收到的片段可复制。");
+        if (done) throw Error(preview ? "生成连接已中断，已收到的片段可复制。" : "生成连接已中断。");
         buffer += decoder.decode(value,{stream:true});
         let boundary;
         while ((boundary = buffer.indexOf("\n\n")) >= 0) {
           const event = JSON.parse(buffer.slice(6,boundary));
           buffer = buffer.slice(boundary+2);
-          if (event.started) $("stream-cancel").disabled = false;
+          if (event.started) {
+            model.started = true;
+            if (preview) $("stream-cancel").disabled = false;
+            renderStatus();
+          }
           if (event.error) throw Error(event.error);
           if (event.result) return event.result;
-          if (event.delta) $("stream-text").append(document.createTextNode(event.delta));
+          if (event.delta && showEdits) showEdits(event.delta);
+          else if (event.delta) $("stream-text").append(document.createTextNode(event.delta));
         }
       }
     } finally { reader.releaseLock(); }
   }
-  finally { liveStream = null; $("stream-cancel").disabled = true; }
+  finally {
+    if (preview) { liveStream = null; $("stream-cancel").disabled = true; }
+    if (ticket) delete ticket.model;
+    else foregroundModel = null;
+    renderStatus();
+  }
 }
-$("stream-cancel").onclick = async () => {
-  if (!liveStream) return;
-  try { await action("cancel-stream", {stream_id:liveStream}); }
-  catch (error) { status(error.message, true); }
-};
+async function stopModel(model) {
+  if (!model?.started || model.stopping) return;
+  model.stopping = true;
+  renderStatus();
+  try { await request("action/cancel-stream", {stream_id:model.id}, {project:model.project}); }
+  catch (error) {
+    model.stopping = false;
+    if (currentModel() === model) status(error.message, true);
+  }
+}
+$("stream-cancel").onclick = () => stopModel(liveStream);
+$("stop-generation").onclick = () => stopModel(currentModel());
 function modelTask(working, operation) {
   return task(working, operation, {trackProgress:true});
 }
@@ -207,6 +254,7 @@ async function task(working, operation, {trackProgress=false} = {}) {
     renderStatus();
     busy = false;
     updateButtons();
+    void drainProjectSaves();
     void autosaveTick();
   }
 }
@@ -252,6 +300,7 @@ async function load(number = null, version = null, start = false, target = proje
   const next = await readState(params);
   if (next.project_id !== target) throw Error("项目已不可用，请刷新后重试。");
   // Commit the project and its editor together, only after both reads succeed.
+  if (target !== project || number !== active || next.draft?.id !== draft?.id || start) clearBodySelection();
   state = next;
   if (target !== project) chapterAction = null;
   project = target;
@@ -316,11 +365,9 @@ function paint() {
   paintNavigation(chapter);
   paintChapterList();
   $("number").value = chapter ? displayed(active) : (displayed(state.chapters.at(-1)?.number) ?? 0) + 1;
-  $("number").readOnly = Boolean(chapter);
   for (const id of ["title", "goal", "tags", "refs", "pacing"]) $(id).value = chapter?.[id] ?? "";
   if (chapter) $("refs").value = chapter.refs.replace(/\d+/g, id => displayed(Number(id)));
   insertingChapter = false;
-  $("card-number-field").hidden = Boolean(chapter);
   cardBaseline = JSON.stringify(cardInput());
   paintCardStatus();
   paintVersionPicker();
@@ -583,6 +630,10 @@ async function writeThenReview(name, data) {
   const automatic = aiFeatures().review && $("auto-review").checked;
   const persona = $("commentator-persona").value, reply = $("comment-reply").value;
   const result = await action(name, data);
+  if (result.unchanged) {
+    status("创作助手保留了全部选段原文，未创建新版本。");
+    return;
+  }
   await load(data.number, result.version);
   $("commentator-persona").value = persona;
   $("comment-reply").value = reply;
@@ -632,20 +683,18 @@ async function keepEdits(number, id) {
 }
 function countWords() {
   const area = $("body"), text = area.value;
-  const selected = text.slice(area.selectionStart, area.selectionEnd);
+  const selected = selectedRanges.reduce((count, [start,end]) => count + [...text.slice(start,end)].length, 0);
   const latest = (state.chapters || []).reduce((n,c) => n + (c.latest_characters || 0), 0);
   const total = (state.chapters || []).reduce((n,c) => n + (c.canon_characters || 0), 0);
   $("word-count").textContent = "本章 " + [...text].length + " 字符 · 汉字 " +
-    (text.match(/\p{Script=Han}/gu) || []).length + " · 选中 " + [...selected].length + " · 全书最新稿 " + latest + " · 全书已定稿 " + total + " 字符";
+    (text.match(/\p{Script=Han}/gu) || []).length + " · 选中 " + selected + " · 全书最新稿 " + latest + " · 全书已定稿 " + total + " 字符";
 }
-$("body").onselect = countWords;
-document.addEventListener("selectionchange", countWords);
 document.addEventListener("keydown", event => {
-  if (event.isComposing || event.keyCode === 229 || !event.ctrlKey || event.repeat) return;
-  if (event.target === $("body") && event.key.toLowerCase() === "s") {
+  if (!event.ctrlKey) return;
+  if (event.key.toLowerCase() === "s") {
     event.preventDefault();
-    if (!busy && draftChanged()) $("manual").click();
-  } else if (event.target === $("chat-input") && event.key === "Enter") {
+    if (!event.repeat) void queueProjectSave(true);
+  } else if (!event.isComposing && event.keyCode !== 229 && !event.repeat && event.target === $("chat-input") && event.key === "Enter") {
     event.preventDefault();
     if (!busy && !chatRequest) $("chat-send").click();
   }
@@ -814,6 +863,7 @@ function savePreference(key, operation, field, value, rollback, message) {
       state[key] = pending.persisted;
       preferenceRevisions.set(key, ++preferenceRevision);
       preferenceWrites.delete(key);
+      void drainProjectSaves();
       return;
     }
   })();
@@ -999,30 +1049,28 @@ async function autosaveTick() {
     // A failed save never causes a write/review retry or removes editor content.
     autosaveDue.set(savingProject, Date.now() + 60000);
     if (savingProject === project) $("autosave-state").textContent = "自动保存失败：" + error.message + " 一分钟后重试";
-  } finally { savingProjects.delete(savingProject); }
+  } finally {
+    savingProjects.delete(savingProject);
+    void drainProjectSaves();
+  }
 }
 setInterval(autosaveTick, 1000);
 function paintCardStatus() {
   const changed = cardChanged();
-  const title = $("title").value.trim();
-  $("card-trigger-dirty").hidden = !changed;
-  $("card-dialog-chapter").textContent = (active !== null ? "第 " + displayed(active) + " 章" :
-    insertingChapter ? "插入新章" : "新建章节");
+  const unsaved = active === null || changed;
+  $("card-trigger-dirty").hidden = !project || !unsaved;
+  $("card-dialog-chapter").textContent = (active !== null ? "" : insertingChapter ? "插入新章 · " : "新建章节 · ") +
+    "第 " + $("number").value + " 章";
   const hint = $("card-save-hint");
-  hint.textContent = !project ? "请先选择项目。" : busy ? "正在处理…" : !title ? "请填写章节标题。" : changed ? "有未保存修改" : "已保存";
-  hint.dataset.dirty = String(changed && Boolean(title) && !busy);
-  $("save-card").disabled = busy || !project || !title;
-  const number = $("number");
-  if (active === null && number.value && number.checkValidity && !number.checkValidity()) {
-    hint.textContent = "请输入有效章号。";
-    $("save-card").disabled = true;
-  }
+  hint.textContent = !project ? "请先选择项目。" : busy ? "正在处理…" : unsaved ? "尚未保存" : "已保存";
+  hint.dataset.dirty = String(unsaved && !busy);
+  $("save-card").disabled = busy || !project;
 }
 function paintCardTags() {
   const tags = $("tags").value.trim().split(/[,，、\s]+/u).filter(Boolean);
   $("card-tags").replaceChildren(...[...new Set(tags)].map(tag => el("span", tag, "tag-chip")));
 }
-for (const field of ["number","title","goal","pacing","tags","refs"]) $(field).oninput = () => {
+for (const field of ["title","goal","pacing","tags","refs"]) $(field).oninput = () => {
   paintCardStatus();
   if (field === "tags") paintCardTags();
 };
@@ -1040,6 +1088,8 @@ function startChapterCard(position = null, plan = null) {
     if (position !== null) {
       $("number").value = position;
       insertingChapter = true;
+      $("chapter-number").textContent = "第 " + position + " 章";
+      cardBaseline = JSON.stringify(cardInput());
     }
     if (plan) {
       $("title").value = plan.title;
@@ -1095,10 +1145,15 @@ function restoreWorkspace(value, sameDraft) {
   }
   for (const key of ["rules", "style", "review_requirements"]) $(key).value = value[key] ?? "";
   if (sameDraft) {
-    for (const key of ["number", "title", "goal", "tags", "refs", "body", "notes", "instruction"])
+    for (const key of ["title", "goal", "tags", "refs", "body", "notes", "instruction"])
       $(key).value = value[key] ?? "";
     if (value.pacing !== undefined) $("pacing").value = value.pacing;
     insertingChapter = active === null && value.insert_chapter === true;
+    if (insertingChapter && /^[1-9][0-9]{0,8}$/.test(value.number)) {
+      $("number").value = value.number;
+      $("chapter-number").textContent = "第 " + value.number + " 章";
+      cardBaseline = JSON.stringify({...JSON.parse(cardBaseline), number:Number(value.number)});
+    }
     paintCardStatus();
   }
   $("commentator-persona").value = value.commentator_persona ?? state.commentator_persona ?? "";
@@ -1219,13 +1274,77 @@ $("project-delete").onclick = () => {
     status("项目已删除。本机仍保留恢复用的数据副本。");
   });
 };
-$("project-save").onclick = () => task("保存项目文件……", async () => {
-  if ($("save-directory").value.trim() !== state.save_directory) throw Error("请先应用修改后的保存目录。");
-  const workspace = captureWorkspace();
-  const result = await action("save-project", {workspace});
-  state.workspace = workspace;
-  status("项目已保存：" + result.path + "（包含当前未提交的编辑）" + (result.notice || ""));
-});
+let saveMessageTimer;
+const projectSaves = [];
+function saveMessage(message, error = false) {
+  const notice = $("save-status");
+  clearTimeout(saveMessageTimer);
+  notice.textContent = message;
+  notice.dataset.tone = error ? "error" : "normal";
+  notice.hidden = false;
+  if (notice.showPopover) {
+    const rect = $("status").getBoundingClientRect();
+    notice.style.top = rect.bottom + 4 + "px";
+    notice.style.right = Math.max(8, window.innerWidth - rect.right) + "px";
+    if (!notice.matches(":popover-open")) notice.showPopover();
+  }
+  saveMessageTimer = setTimeout(() => {
+    notice.hidePopover?.();
+    notice.hidden = true;
+  }, 2000);
+}
+function queueProjectSave(shortcut) {
+  projectSaves.push({shortcut, owner:displayedLocation?.project});
+  return drainProjectSaves();
+}
+// Capture the editor after earlier operations finish, including any newly created version.
+async function drainProjectSaves() {
+  if (!projectSaves.length || busy || savingProjects.has(project) || pendingRequests.has(project) || preferenceWrites.size) return;
+  busy = true;
+  const focus = document.activeElement, area = $("body");
+  const {selectionStart, selectionEnd, selectionDirection, scrollTop} = area;
+  const initialVersion = draft?.id;
+  updateButtons();
+  try {
+    while (projectSaves.length) {
+      const {shortcut, owner} = projectSaves.shift();
+      try {
+        if (!project) throw Error("请先选择项目。");
+        if (owner && owner !== project) throw Error("项目已切换，请在原项目中重新保存。");
+        if (!shortcut && $("save-directory").value.trim() !== state.save_directory)
+          throw Error("请先应用修改后的保存目录。");
+        let versionMessage = "", versionError = false;
+        if (shortcut && area.value.trim() && (active === null || (draftChanged() && !cardChanged()))) {
+          try {
+            await saveManuscript();
+            versionMessage = "正文已保存为新版本，";
+          } catch (error) {
+            // Incomplete card fields can still be recovered from a project snapshot.
+            versionMessage = "未能保存正文版本：" + error.message;
+            versionError = true;
+          }
+        }
+        const workspace = captureWorkspace();
+        const result = await action("save-project", {workspace});
+        state.workspace = workspace;
+        saveMessage(versionMessage + "项目已保存：" + result.path + (result.notice || ""), versionError);
+      } catch (error) {
+        saveMessage("保存失败：" + error.message, true);
+      }
+    }
+  } finally {
+    busy = false;
+    updateButtons();
+    if (focus === area) {
+      if (initialVersion === draft?.id) area.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      else area.setSelectionRange(selectionEnd, selectionEnd);
+      area.scrollTop = scrollTop;
+    }
+    if (document.activeElement === document.body) focus?.focus({preventScroll:true});
+    void autosaveTick();
+  }
+}
+$("project-save").onclick = () => queueProjectSave(false);
 $("project-open").onclick = () => {
   if (!canNavigate()) return;
   const pathField = $("import-project-path");
@@ -1309,10 +1428,7 @@ $("save-rules").onclick = () => task(null, async () => {
 });
 $("save-card").onclick = () => task("保存章节卡……", async () => {
   const input = cardInput();
-  if (active === null && !insertingChapter && state.chapters.some(item => displayed(item.number) === input.number)) {
-    throw Error("这个章号已存在，请从目录选择该章编辑。");
-  }
-  const saved = await action("card", {...input, number:active ?? input.number, display_refs:true, create:active === null, insert:insertingChapter});
+  const saved = await action("card", cardPayload(input));
   cardBaseline = JSON.stringify(input);
   await keepEdits(saved.number, draft?.id ?? null);
   if ($("card-editor").open) $("card-editor").close();
@@ -1324,11 +1440,21 @@ $("generate").onclick = () => task(null, async () => {
   if (active === null) throw Error("请先保存章节卡。");
   await prepareWriting("generate", {number:active}, "生成第 " + displayed(active) + " 章正文");
 });
+function cardPayload(input) {
+  return {...input, number:active ?? input.number, display_refs:true, create:active === null, insert:insertingChapter};
+}
+async function saveManuscript() {
+  const body = $("body").value;
+  const creating = active === null;
+  if (!creating && cardChanged()) throw Error("请先保存章节卡。");
+  const result = creating ? await action("card", {...cardPayload(cardInput()), body}) :
+    await action("manual", {number:active, version:draft?.id, body});
+  if (creating) cardBaseline = JSON.stringify(cardInput());
+  bodyBaseline = body;
+  await keepEdits(result.number ?? active, result.version);
+}
 $("manual").onclick = () => task("保存正文版本……", async () => {
-  if (cardChanged()) throw Error("请先保存章节卡。");
-  const result = await action("manual", {number:active, version:draft?.id, body:$("body").value});
-  bodyBaseline = $("body").value;
-  await keepEdits(active, result.version);
+  await saveManuscript();
   status(aiFeatures().review ? "正文已保存为新版本，可点击「审查当前版本」。" : "正文已保存为新版本。");
 });
 $("review").onclick = () => modelTask("正在独立审稿……", async () => {
@@ -1338,22 +1464,26 @@ $("review").onclick = () => modelTask("正在独立审稿……", async () => {
   await keepEdits(active, draft.id);
   status("当前版本审稿已完成。");
 });
-function prepareRevision(selection, viewOnly=false) {
+function prepareRevision(selections = [], viewOnly = false) {
   const instruction = revisionInstruction();
-  if (!viewOnly && !instruction.trim()) throw Error("请采用审稿意见或填写改稿指令。");
+  const count = selections.length;
+  if (!viewOnly && !count && !instruction.trim()) throw Error("请采用审稿意见或填写改稿指令。");
   const data = {number:active, version:draft.id, instruction};
-  if (selection) data.selection = selection;
-  const label = selection ? "改写第 " + displayed(active) + " 章选段" : "修改第 " + displayed(active) + " 章全文";
-  return prepareWriting(selection ? "selection" : "revise", data, label + " · 底稿 #" + draft.id, viewOnly);
+  if (count === 1) data.selection = selections[0];
+  if (count > 1) data.selections = selections;
+  const chapter = "第 " + displayed(active) + " 章";
+  const label = count ? "改写" + chapter + " · " + count + " 处选段，逐段判断是否修改" : "修改" + chapter + "全文";
+  return prepareWriting(count ? "selection" : "revise", data, label + " · 底稿 #" + draft.id, viewOnly);
 }
 $("revision-preview").onmousedown = event => event.preventDefault();
-$("revision-preview").onclick = () => task(null, () => prepareRevision(selectedReference(), true));
-$("revise").onclick = () => task(null, () => prepareRevision(null));
+$("revision-preview").onclick = () => task(null, () => prepareRevision(selectionReferences(), true));
+$("revise").onclick = () => task(null, () => prepareRevision());
 $("revise-selection").onmousedown = event => event.preventDefault();
 $("revise-selection").onclick = () => task(null, () => {
-  const selection = selectedReference();
-  if (!selection) throw Error("请在正文中选中要改写的文字。");
-  return prepareRevision(selection);
+  requireCleanDraft();
+  const selections = selectionReferences();
+  if (!selections.length) throw Error("请在正文中选中要改写的文字。按住 Ctrl 可追加选段。");
+  return prepareRevision(selections);
 });
 function ledgerTarget() {
   const {canon, latest} = state.chapters.find(chapter => chapter.number === active);
@@ -1403,7 +1533,7 @@ function exitReasons() {
   for (const role of Object.keys(applied)) {
     if (profileChanged(role)) edits.push(roles[role] + "模型设置");
   }
-  if (preferenceWrites.size || savingProjects.size) edits.push("正在保存的设置或项目");
+  if (preferenceWrites.size || savingProjects.size || projectSaves.length) edits.push("正在保存的设置或项目");
   if (busy || pendingRequests.size) edits.push("尚未完成的任务");
   return edits;
 }
@@ -1427,7 +1557,7 @@ task("正在加载……", async () => {
   if (unavailable) {
     status("上次的项目暂不可用。" + (project ? "已打开「" + state.project_name + "」。" : "请检查原保存目录。"), true);
   } else {
-    status(project ? (active ? "写作台已就绪。" : "打开章节卡，填写并保存第一章。") : "请新建项目或从本地读取项目。");
+    status(project ? (active ? "写作台已就绪。" : "可直接写正文，也可先打开章节卡。") : "请新建项目或从本地读取项目。");
   }
   if ((await action("startup-intro", {})).show) $("local-intro").showModal();
 });

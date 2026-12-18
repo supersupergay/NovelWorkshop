@@ -6,7 +6,7 @@ import ipaddress
 import re
 import time
 import socket
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from queue import Queue
 import urllib.error
 import urllib.request
@@ -153,14 +153,15 @@ class ModelStream:
         self.identifier = identifier
         self.emit = emit
         self.text = ""
-        self.cancelled = self.sealed = False
+        self.cancelled = Event()
+        self.sealed = False
         self.lock = Lock()
         self.socket = None
         self.events = Queue()
 
     def check(self):
-        if self.cancelled:
-            raise AppError("已停止生成，当前片段可复制。")
+        if self.cancelled.is_set():
+            raise AppError("已停止生成，当前片段可复制。" if self.emit else "已停止生成。")
 
     def request(self, operation):
         # Only the calling thread writes to the browser. A stalled upstream
@@ -191,7 +192,7 @@ class ModelStream:
         with self.lock:
             if self.sealed:
                 raise AppError("生成已完成，正在保存。")
-            self.cancelled = True
+            self.cancelled.set()
             self.events.put(("cancel", None))
             if self.socket:
                 try:
@@ -532,9 +533,10 @@ def call_model(profile, role, instructions, payload, schema, test=False):
                                                         "connection_check" if test else role, tokens)
             try:
                 options = {"proxy": True} if profile.get("proxy") else {}
-                stream = profile.get("_stream") if schema is None else None
+                stream = profile.get("_stream")
                 if stream:
-                    body["stream"] = True
+                    if stream.emit:
+                        body["stream"] = True
                     options.update(stream=stream, protocol=protocol)
                 def fetch_response():
                     return request_json(url, body, headers, timeout=60 if test else 240, **options)
@@ -552,6 +554,11 @@ def call_model(profile, role, instructions, payload, schema, test=False):
                 if attempt or role != "reviewer" or test or not retryable or "拒绝" in str(exc):
                     raise
                 if any(term in str(exc) for term in ("HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "连接失败或超时")):
-                    time.sleep(getattr(exc, "retry_after", 1.0))
+                    delay = getattr(exc, "retry_after", 1.0)
+                    if stream:
+                        stream.cancelled.wait(delay)
+                        stream.check()
+                    else:
+                        time.sleep(delay)
     except AppError as exc:
         raise AppError(f"{label}：{exc}") from None

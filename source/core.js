@@ -10,16 +10,28 @@ const buttonIds = ["project-rename", "confirm-rename", "cancel-rename", "save-ru
   "generate", "manual", "review", "revise", "approve", "save-style", "project-new", "project-delete", "project-save", "project-open", "save-review-requirements", "apply-directory", "comment", "create-project", "cancel-project", "save-commentator-persona", "send-comment-reply", "delete-comment"];
 let statusVersion = 0, refreshProgress = null;
 let foregroundProgress = null;
-const replyPendingText = "创作助手正在回复...";
+const replyPendingText = "创作助手正在回复";
+let foregroundModel = null;
+function currentModel() {
+  return foregroundModel || pendingRequests.get(project)?.model;
+}
 let latestStatus = {message:"正在加载……", error:false};
 function statusText(message) {
   return message.trimEnd().replace(/。+$|(?<!\.)\.$/u, "");
 }
 function renderStatus() {
   const waiting = pendingRequests.get(project)?.replying;
-  const message = waiting && !latestStatus.error ? replyPendingText : latestStatus.message;
-  $("status").textContent = latestStatus.error || waiting ? message : foregroundProgress || message;
-  $("work-status").textContent = latestStatus.error ? message : foregroundProgress || message;
+  const running = currentModel();
+  const message = !latestStatus.error && waiting && !foregroundModel ? replyPendingText :
+    latestStatus.error ? latestStatus.message : foregroundProgress || latestStatus.message;
+  const animate = running && !latestStatus.error;
+  $("status").textContent = animate ? message.replace(/[.…]+$/u, "") : message;
+  $("work-status").textContent = message;
+  $("model-dots").hidden = !animate;
+  $("stop-generation").hidden = !running || running.test;
+  $("stop-generation").disabled = !running?.started || running.stopping;
+  if (waiting) $("chat-status").dataset.running = "true";
+  else delete $("chat-status").dataset.running;
   $("status").dataset.tone = latestStatus.error ? "error" : "normal";
 }
 function status(message, error = false) {
@@ -72,15 +84,37 @@ function showPage(page) {
   if (page !== "settings" && !$("settings-page").hidden) concealKeys();
   $("settings-page").hidden = page !== "settings";
   $("commentary-section").hidden = page !== "commentary";
-  $("selection-bar").hidden = true;
   $("home-link").setAttribute("aria-current", page === "desk" ? "page" : "false");
   $("open-commentary").setAttribute("aria-current", page === "commentary" ? "page" : "false");
   $("settings-link").setAttribute("aria-current", page === "settings" ? "page" : "false");
 }
+let sidebarTimer;
+function foldSidebar(side, folded) {
+  const workspace = $("workspace"), button = $("toggle-" + side);
+  if ((workspace.dataset[side] === "folded") === folded) return;
+  workspace.dataset.animating = "true";
+  clearTimeout(sidebarTimer);
+  sidebarTimer = setTimeout(() => { delete workspace.dataset.animating; }, 230);
+  workspace.dataset[side] = folded ? "folded" : "open";
+  button.setAttribute("aria-expanded", String(!folded));
+  button.title = (folded ? "展开" : "收起") + (side === "library" ? "左边栏" : "右边栏");
+  button.setAttribute("aria-label", button.title);
+  if (side === "library") {
+    $("chapter-search").value = "";
+    $("chapter-search").oninput();
+  }
+}
+for (const side of ["library","inspector"]) {
+  $("toggle-" + side).onclick = () => foldSidebar(side, $("workspace").dataset[side] !== "folded");
+}
+$("go-card").onclick = () => $("open-card-editor").click();
+$("go-review").onclick = () => switchPanel("review");
+$("go-ledger").onclick = () => switchPanel("ledger");
 function switchPanel(panel) {
   showPage("desk");
   if (toolPanels[panel] && toolVisible(panel)) activeTool = panel;
   const view = panel === "body" || panel === "library" ? panel : "tools";
+  if (view === "tools") foldSidebar("inspector", false);
   $("workspace").dataset.panel = view;
   paintToolPanels();
   for (const mode of ["body","tools","library"]) $("tab-" + mode).setAttribute("aria-pressed", String(mode === view));
@@ -128,9 +162,17 @@ for (const key of ["rules","style","review_requirements"]) {
   $("open-" + key).onclick = () => openEditor(id, key);
   $("close-" + id).onclick = () => $(id).close();
 }
+function closeMenusOutside(target) {
+  for (const id of ["export-menu","chat-menu","comment-menu"]) {
+    const menu = $(id);
+    if (menu.open && (!target || !menu.contains(target))) menu.open = false;
+  }
+}
+document.addEventListener("pointerdown", event => closeMenusOutside(event.target), true);
+document.addEventListener("click", event => closeMenusOutside(event?.target), true);
 function returnToDesk() {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  for (const menu of document.querySelectorAll(".export-menu[open],.chat-menu[open],.comment-menu[open]")) menu.open = false;
+  closeMenusOutside();
   const chapterMenu = $("chapter-menu");
   if (chapterMenu.matches?.(":popover-open")) chapterMenu.hidePopover();
   switchPanel("body");
@@ -159,7 +201,8 @@ if (window.history) {
 function paintNavigation(chapter) {
   const number = chapter ? displayed(chapter.number) : (displayed(state.chapters.at(-1)?.number) ?? 0) + 1;
   $("chapter-number").textContent = "第 " + number + " 章";
-  $("current-chapter").textContent = chapter?.title || "新章节";
+  $("chapter-kicker").hidden = Boolean(chapter && !chapter.title);
+  $("current-chapter").textContent = chapter ? chapter.title || String(number) : "新章节";
   $("chapter-search").value = "";
   $("chapter-count").textContent = state.chapters.length;
   paintChapterProgress(chapter);

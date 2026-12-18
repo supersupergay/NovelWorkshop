@@ -1,4 +1,5 @@
 """Regression coverage for editable chapter sequences, budgets and cancellable writing."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -47,6 +48,53 @@ class Workflows(unittest.TestCase):
 
     def card(self, number, title="章节", **extra):
         return self.act("card", number=number, title=title, goal="", tags="", refs="", **extra)["number"]
+
+    def test_untitled_first_draft_and_insertion_are_atomic(self):
+        first = self.card(1, title="")
+        data = dict(create=True, insert=True, title="  ", goal="插入", number=1, tags="", refs="")
+        with self.assertRaisesRegex(novel.AppError, "正文"):
+            self.act("card", **data, body=" ")
+        self.assertEqual([c["number"] for c in self.app.state("main")["chapters"]], [first])
+        body = "　　开篇。\n"
+        result = self.act("card", **data, body=body)
+        saved = self.app.state("main", result["number"])
+        self.assertEqual([(c["title"], c["position"]) for c in saved["chapters"]], [("", 1), ("", 2)])
+        self.assertEqual(saved["draft"]["body"], body)
+        self.assertEqual(saved["draft"]["id"], result["version"])
+        restored = open_test_snapshot(self.app, self.app.backup("main"))["project"]
+        self.assertEqual(self.app.state(restored, result["number"])["draft"]["body"], body)
+
+    def test_stop_without_preview_does_not_commit_or_enable_provider_streaming(self):
+        self.card(1)
+        version = self.act("manual", number=1, body="原文")["version"]
+        for role in ("writer", "reviewer"):
+            self.act("settings", role=role, provider="custom_endpoint", base="http://127.0.0.1/model",
+                     model="test", key="")
+        question = dict(epoch=0, question="请讨论", number=1)
+        token = self.act("chat-preview", **question)["token"]
+        def paused(url, payload, *args, **kwargs):
+            self.assertNotIn("stream", payload)
+            started.set()
+            release.wait(5)
+            return {"choices":[{"message":{"content":"不应保存"}}]}
+        with patch.object(providers, "request_json", side_effect=paused), ThreadPoolExecutor(1) as pool:
+            for action, data in (("generate", dict(number=1)), ("review", dict(number=1, version=version)),
+                                 ("chat-send", dict(**question, token=token))):
+                with self.subTest(action=action):
+                    started, release = Event(), Event()
+                    try:
+                        pending = pool.submit(self.act, action, **data, stream_id="test-cancel", preview=False)
+                        self.assertTrue(started.wait(2))
+                        self.act("cancel-stream", stream_id="test-cancel")
+                        with self.assertRaisesRegex(novel.AppError, "已停止生成"):
+                            pending.result(timeout=2)
+                    finally:
+                        release.set()
+                    self.assertFalse(self.app.streams)
+        state = self.app.state("main", 1)
+        self.assertEqual(len(state["versions"]), 1)
+        self.assertFalse(state["draft"]["report"])
+        self.assertFalse(state["writer_chat"]["turns"])
 
     def test_exact_budget_and_explicit_sources(self):
         self.card(1)

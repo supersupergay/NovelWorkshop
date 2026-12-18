@@ -32,46 +32,84 @@ function quoteRanges(text, quote, includeVariants = false) {
   return ranges;
 }
 let issueRanges = [];
+// These ranges belong only to the current editor. The textarea still owns
+// the active drag, caret, IME and normal editing behavior.
+let selectedRanges = [], heldRanges = [];
 function syncMarks() {
-  const area = $("body"), marks = $("body-marks");
-  if (area.clientWidth) marks.style.width = area.clientWidth + "px";
-  marks.scrollTop = area.scrollTop;
-}
-function paintManuscript() {
-  const area = $("body"), marks = $("body-marks"), text = area.value;
-  countWords();
-  $("selection-bar").hidden = true;
-  marks.replaceChildren();
-  issueRanges = [];
-  if (!aiFeatures().review || draftChanged() || !draft?.report?.issues.length) return;
-  for (const [index, issue] of draft.report.issues.entries()) {
-    if (reviewChoices.cards.get(index)?.decision === "ignored") continue;
-    for (const [start,end] of quoteRanges(text, issue.draft_quote, true)) issueRanges.push({start,end,index});
+  const area = $("body");
+  for (const marks of [$("body-marks"), $("selection-marks")]) {
+    if (area.clientWidth) marks.style.width = area.clientWidth + "px";
+    marks.scrollTop = area.scrollTop;
   }
-  if (!issueRanges.length) return;
-  issueRanges.sort((a,b) => a.start - b.start || b.end - a.end);
+}
+function paintRanges(marks, ranges) {
+  const text = $("body").value;
+  marks.replaceChildren();
+  if (!ranges.length) return;
   let offset = 0;
-  for (const {start,end} of issueRanges) {
+  for (const [start,end] of ranges) {
     if (end <= offset) continue;
     if (start > offset) marks.append(el("span", text.slice(offset,start)));
-    marks.append(el("mark",text.slice(Math.max(start,offset),end)));
+    marks.append(el("mark", text.slice(Math.max(start,offset),end)));
     offset = end;
   }
-  marks.append(el("span",text.slice(offset) + "\u200b"));
+  marks.append(el("span", text.slice(offset) + "\u200b"));
   syncMarks();
 }
-function showSelectionTools(event) {
-  const area = $("body"), bar = $("selection-bar");
-  bar.hidden = true;
-  if (event?.key === "Escape" || busy || document.activeElement !== area || area.selectionStart === area.selectionEnd) return;
+function paintSelectionMarks(ranges) {
+  paintRanges($("selection-marks"), ranges);
+}
+function clearBodySelection() {
+  heldRanges = selectedRanges = [];
+  lastLocation = null;
+  const area = $("body");
+  area.setSelectionRange(area.selectionEnd, area.selectionEnd);
+  paintSelectionMarks([]);
+  showSelectionTools();
+  countWords();
+}
+function readBodySelection() {
+  const area = $("body");
+  if (document.activeElement !== area) return;
+  const start = area.selectionStart, end = area.selectionEnd;
+  const ranges = heldRanges.slice();
+  if (start < end) ranges.push([start,end]);
+  ranges.sort((a,b) => a[0] - b[0]);
+  selectedRanges = [];
+  for (const [left,right] of ranges) {
+    const previous = selectedRanges.at(-1);
+    if (previous && left < previous[1]) previous[1] = Math.max(previous[1],right);
+    else selectedRanges.push([left,right]);
+  }
+  countWords();
+  showSelectionTools();
+}
+function paintManuscript() {
+  const text = $("body").value;
+  countWords();
+  issueRanges = [];
+  if (aiFeatures().review && !draftChanged() && draft?.report?.issues) {
+    for (const [index, issue] of draft.report.issues.entries()) {
+      if (reviewChoices.cards.get(index)?.decision === "ignored") continue;
+      for (const [start,end] of quoteRanges(text, issue.draft_quote, true)) issueRanges.push({start,end,index});
+    }
+  }
+  showSelectionTools();
+  issueRanges.sort((a,b) => a.start - b.start || b.end - a.end);
+  paintRanges($("body-marks"), issueRanges.map(({start,end}) => [start,end]));
+}
+function showSelectionTools() {
   const hasVersion = Boolean(draft) && !draftChanged();
-  $("chat-selection").disabled = !hasVersion;
   const chatting = aiFeatures().writer !== "none";
-  $("selection-hint").hidden = !chatting || hasVersion;
+  $("chat-selection").disabled = busy || Boolean(chatRequest) || !hasVersion || !selectedRanges.length;
+  const hint = chatting && !hasVersion && selectedRanges.length > 0;
+  $("selection-hint").hidden = !hint;
   const links = $("matching-issues");
   links.replaceChildren();
-  const matching = issueRanges.filter(({start,end}) => end > area.selectionStart && start < area.selectionEnd);
-  if (!chatting && !matching.length) return;
+  const matching = issueRanges.filter(({start,end}) => selectedRanges.some(([left,right]) => end > left && start < right));
+  const bar = $("selection-bar");
+  bar.hidden = !selectedRanges.length || (!chatting && !matching.length);
+  if (bar.hidden) return;
   for (const index of new Set(matching.map(range => range.index))) {
     const link = el("button","对应审稿 #" + (index+1));
     link.onclick = () => {
@@ -81,20 +119,39 @@ function showSelectionTools(event) {
     };
     links.append(link);
   }
-  const rect = area.getBoundingClientRect();
-  bar.hidden = false;
-  const x = event?.clientX ?? rect.left + rect.width/2;
-  const y = event?.clientY ?? rect.top + 36;
-  bar.style.left = Math.max(8,Math.min(x - bar.offsetWidth/2,window.innerWidth - bar.offsetWidth - 8)) + "px";
-  bar.style.top = Math.max(8,Math.min(y - bar.offsetHeight - 9,window.innerHeight - bar.offsetHeight - 8)) + "px";
 }
-$("body").oninput = paintManuscript;
-$("body").onpointerup = $("body").onkeyup = showSelectionTools;
-$("body").onselectionchange = () => {
-  if (document.activeElement === $("body")) showSelectionTools();
+$("body").oninput = () => {
+  heldRanges = selectedRanges = [];
+  paintSelectionMarks([]);
+  paintManuscript();
+};
+$("body").onpointerdown = event => {
+  const area = $("body");
+  if (event.button !== 0 || event.clientX >= area.getBoundingClientRect().left + area.clientWidth) return;
+  heldRanges = event.ctrlKey ? selectedRanges : [];
+  if (!heldRanges.length) $("selection-bar").hidden = true;
+  // A Ctrl-drag starting inside the native selection would otherwise copy
+  // the text into the manuscript instead of adding an overlapping range.
+  if (event.ctrlKey && heldRanges.length) area.setSelectionRange(area.selectionEnd, area.selectionEnd);
+  paintSelectionMarks(heldRanges);
+};
+$("body").onfocus = () => paintSelectionMarks(heldRanges);
+$("body").onblur = () => paintSelectionMarks(selectedRanges);
+$("body").onkeyup = $("body").onselectionchange = $("body").onpointerup = readBodySelection;
+$("selection-bar").onmousedown = event => event.preventDefault();
+$("body").oncopy = event => {
+  if (selectedRanges.length < 2) return;
+  const text = $("body").value;
+  event.clipboardData.setData("text/plain", selectedRanges.map(([a,b]) => text.slice(a,b)).join("\n"));
+  event.preventDefault();
 };
 $("body").onkeydown = event => {
-  if (event.key !== "Tab" || event.shiftKey || $("selection-bar").hidden) return;
+  if (event.key === "Escape") return clearBodySelection();
+  if (/^(Arrow\w+|Home|End|PageUp|PageDown)$/.test(event.key) || (event.ctrlKey && event.key.toLowerCase() === "a")) {
+    heldRanges = [];
+    paintSelectionMarks([]);
+  }
+  if (event.key !== "Tab" || event.shiftKey || !selectedRanges.length) return;
   const target = $("chat-selection").hidden || $("chat-selection").disabled ?
     $("matching-issues").firstElementChild : $("chat-selection");
   if (target) {
@@ -102,18 +159,24 @@ $("body").onkeydown = event => {
     target.focus();
   }
 };
-$("body").onscroll = () => { syncMarks(); $("selection-bar").hidden = true; };
-$("selection-bar").onmousedown = event => event.preventDefault();
-document.addEventListener("pointerdown", event => {
-  if (event.target !== $("body") && !$("selection-bar").contains(event.target)) $("selection-bar").hidden = true;
-});
-document.addEventListener("focusin", event => {
-  if (event.target !== $("body") && !$("selection-bar").contains(event.target)) $("selection-bar").hidden = true;
-});
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") $("selection-bar").hidden = true;
-});
-window.addEventListener("resize", () => { syncMarks(); $("selection-bar").hidden = true; });
+let scrollbarTimer, overScrollbar = false;
+function revealScrollbar() {
+  const area = $("body");
+  area.dataset.scrolling = "true";
+  clearTimeout(scrollbarTimer);
+  if (!overScrollbar) scrollbarTimer = setTimeout(() => { delete area.dataset.scrolling; }, 3000);
+}
+function hoverScrollbar(hovering) {
+  if (hovering === overScrollbar) return;
+  overScrollbar = hovering;
+  revealScrollbar();
+}
+$("body").onpointermove = event => {
+  hoverScrollbar(event.clientX >= $("body").getBoundingClientRect().right - 14);
+};
+$("body").onpointerleave = () => hoverScrollbar(false);
+$("body").onscroll = () => { revealScrollbar(); syncMarks(); };
+window.addEventListener("resize", syncMarks);
 if (window.ResizeObserver) new ResizeObserver(syncMarks).observe($("body"));
 function locateQuote(quote) {
   switchPanel("body");
@@ -121,6 +184,7 @@ function locateQuote(quote) {
   if (!ranges.length) { status("当前正文找不到这段引文。正文可能已修改，或模型引文不准确；请重新审查。", true); return false; }
   const next = lastLocation?.text === text && lastLocation?.quote === quote ? (lastLocation.index + 1) % ranges.length : 0;
   const [start, end] = ranges[next];
+  clearBodySelection();
   lastLocation = {text, quote, index:next};
   area.focus({preventScroll:true});
   area.setSelectionRange(start, end);
@@ -141,6 +205,7 @@ function locateQuote(quote) {
     if (area.value !== text || lastLocation?.index !== next || lastLocation?.quote !== quote) return;
     area.focus({preventScroll:true});
     area.setSelectionRange(start, end);
+    readBodySelection();
     area.scrollTop = targetTop;
     syncMarks();
   };
