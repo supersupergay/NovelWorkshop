@@ -555,6 +555,7 @@ def main():
             expect(other.locator("#local-intro")).to_be_hidden()
             other.locator("#project-link").first.click()
             other.locator("#project-select").select_option(project)
+            expect(other.locator("#project-settings")).to_be_hidden()
             expect(other.locator("#body")).to_have_value("纸上有一行字。")
             other.locator("#body").fill("另一页的未保存修改")
             page.locator("#chapters .chapter-more").first.click()
@@ -565,10 +566,17 @@ def main():
             expect(page.locator("#move-chapter-dialog")).to_be_hidden()
             expect(page.locator("#number")).to_have_value("3")
             expect(other.locator("#number")).to_have_value("1")
-            for tab in (page, other):
+            # A busy tab defers autosave. Wait for both editors to settle and
+            # verify the write in each tab before inspecting the files.
+            for tab, body in ((page, "纸上有一行字。"), (other, "另一页的未保存修改")):
+                tab.wait_for_function("() => !busy && !savingProjects.has(project)")
+                assert tab.evaluate("project") == project
+                expect(tab.locator("#body")).to_have_value(body)
                 tab.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
+                expect(tab.locator("#autosave-state")).to_contain_text("自动保存完成")
             snapshots = [json.loads(p.read_text(encoding="utf-8")) for p in book_directory.glob("*自动保存.novelproj")]
-            assert {s["workspace"]["body"] for s in snapshots} == {"纸上有一行字。","另一页的未保存修改"}
+            bodies = {s["workspace"]["body"] for s in snapshots}
+            assert bodies == {"纸上有一行字。","另一页的未保存修改"}, bodies
             assert all(s["workspace"]["number"] == "3" for s in snapshots)
             other.close()
             open_writer_profile(page)
