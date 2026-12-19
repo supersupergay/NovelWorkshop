@@ -146,6 +146,7 @@ def remove(db, chapter, selected=None, confirmed_final=False):
     for identifier in selected:
         db.execute("""UPDATE drafts SET parent=(SELECT parent FROM drafts WHERE id=?)
                       WHERE chapter=? AND parent=?""", (identifier, chapter, identifier))
+    db.executemany("DELETE FROM settings WHERE key=?", ((f"note_draft:{v}",) for v in selected))
     db.executemany("DELETE FROM drafts WHERE chapter=? AND id=?", ((chapter, v) for v in selected))
     if canon in selected:
         db.execute("UPDATE chapters SET canon=NULL WHERE number=?", (chapter,))
@@ -178,6 +179,10 @@ def detach_versions(db, chapter, removed):
                 notes = latest["notes"] if latest else ""
                 if latest and not has_record(latest):
                     notes = json.loads(latest["report"] or "{}").get("notes", "")
+                if latest:
+                    staged = db.execute("SELECT value FROM settings WHERE key=?", (f"note_draft:{latest['id']}",)).fetchone()
+                    if staged:
+                        notes = staged[0]
                 stored.update(version=latest["id"] if latest else None, body=latest["body"] if latest else "",
                               notes=notes, instruction="")
         db.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(stored, ensure_ascii=False), key))

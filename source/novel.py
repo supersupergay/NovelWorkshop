@@ -11,12 +11,14 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
+import tempfile
 import sys
 import time
 import sqlite3
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock, RLock
+from threading import Condition, Lock, RLock
 from urllib.parse import parse_qs, urlsplit, quote
 import webbrowser
 
@@ -62,6 +64,7 @@ def initialize(path, *, create=True):
     with database(path, create=create) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        db.execute("INSERT OR IGNORE INTO settings VALUES ('book_uid',?)", (secrets.token_hex(16),))
         for table, field in (("chapters","position"), ("drafts","parent")):
             if field not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {field} INTEGER")
@@ -564,10 +567,16 @@ def number_arg(data, name):
     return value
 
 
+class EditorBusy(AppError):
+    pass
+
+
 class Workshop:
     def __init__(self, directory):
         directory.mkdir(parents=True, exist_ok=True)
         self.catalog_lock = RLock()
+        self.editors = {}
+        self.editor_condition = Condition()
         self.project_picker_lock = Lock()
         self.project_locks = {}
         self.streams = {}
@@ -651,7 +660,7 @@ class Workshop:
                 return
             current = self.backup(project, path)
             if all(snapshot.get(key) == current.get(key) for key in (current.keys() | snapshot.keys())
-                   - {"workspace", "name", "project_id"}):
+                   - {"workspace", "name", "project_id", "book_uid"}):
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace',?)",
                            (json.dumps(snapshot["workspace"], ensure_ascii=False),))
             db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace_checked','1')")
@@ -786,6 +795,8 @@ class Workshop:
             expected["notes"] = row["notes"]
         elif row and row["report"] and editor["notes"]:
             expected["notes"] = json.loads(row["report"]).get("notes", "")
+        if row:
+            expected["notes"] = get_setting(db, f"note_draft:{row['id']}", expected["notes"])
         return any(editor.get(key, "") != value for key, value in expected.items())
 
     def state(self, project, number=None, selected=None, *, refresh=False):
@@ -817,7 +828,7 @@ class Workshop:
                       "commentator_persona": get_setting(db, "commentator_persona"),
                       "workspace": json.loads(workspace["value"]) if workspace else None}
             result["deleted_chapters"] = dict(db.execute("SELECT number,position FROM deleted_chapters"))
-            result["writer_chat"] = chat.read(db)
+            result["writer_chat"] = chat.display_history(db, chat.read(db))
             for row in rows:
                 entry = dict(row)
                 report = entry.pop("canon_report")
@@ -850,6 +861,7 @@ class Workshop:
                 if chosen:
                     draft = dict(version(db, number, chosen))
                     draft["approval_token"] = approval_token(draft)
+                    draft["note_draft"] = get_setting(db, f"note_draft:{chosen}", None)
                     draft["report"] = json.loads(draft["report"]) if draft["report"] else None
                     draft["writing_basis"] = json.loads(draft["writing_basis"]) if draft["writing_basis"] else None
                     draft["current_review"] = review_is_current(db, number, draft["report"], draft["body"])
@@ -880,7 +892,7 @@ class Workshop:
         name = next(item["name"] for item in self.projects.entries() if item["id"] == project)
         with database(path or self.paths[project]) as db:
             db.execute("BEGIN")
-            content = {"format": FORMAT, "version": 1, "name": name, "project_id": project, "rules": get_rules(db), "style": get_style(db),
+            content = {"book_uid": get_setting(db, "book_uid"), "format": FORMAT, "version": 1, "name": name, "project_id": project, "rules": get_rules(db), "style": get_style(db),
                        "review_requirements": get_setting(db, "review_requirements"),
                        "commentary": json.loads(get_setting(db, "commentary", "null")),
                       "auto_review": json.loads(get_setting(db, "auto_review", "true")),
@@ -891,6 +903,10 @@ class Workshop:
                        "drafts": [dict(row) for row in db.execute("SELECT * FROM drafts ORDER BY id")]}
             if check_ai_style(db):
                 content["review_ai_style"] = True
+            staged = {key.split(":")[1]: notes for key, notes in db.execute(
+                "SELECT key,value FROM settings WHERE key GLOB 'note_draft:*'")}
+            if staged:
+                content["note_drafts"] = staged
             deleted = dict(db.execute("SELECT number,position FROM deleted_chapters"))
             if deleted:
                 content["deleted_chapters"] = {str(n): position for n, position in deleted.items()}
@@ -923,6 +939,52 @@ class Workshop:
     def export(self, project):
         return "# 小说定稿\n\n" + "\n\n".join(
             f"## 第 {row['number']} 章 {row['title']}\n\n{row['body']}" for row in self.export_rows(project)) + "\n"
+
+    @contextmanager
+    def open_editor(self, project, page):
+        # A live HTTP connection owns the session, including while the page is
+        # backgrounded. SQLite releases the local OS lock even on process exit.
+        with self.catalog_lock, database(self.paths[project]) as db:
+            uid = get_setting(db, "book_uid")
+        if not re.fullmatch("[a-f0-9]{32}", uid):
+            raise AppError("工作库缺少有效的项目标识。")
+        path = Path(tempfile.gettempdir()) / f"NovelWorkshop-{uid}.lock"
+        guard = sqlite3.connect(path, timeout=0.6)
+        try:
+            try:
+                guard.execute("BEGIN EXCLUSIVE")
+            except sqlite3.OperationalError as exc:
+                if getattr(exc, "sqlite_errorcode", None) != 5 and "locked" not in str(exc):
+                    raise
+                raise EditorBusy("该项目已在其他页面或窗口打开。请先关闭原页面，或选择其他项目。") from None
+            with self.editor_condition:
+                self.editors[project] = {"page": page, "requests": 0}
+            try:
+                yield
+            finally:
+                with self.editor_condition:
+                    session = self.editors[project]
+                    session["page"] = None
+                    self.editor_condition.wait_for(lambda: session["requests"] == 0)
+                    del self.editors[project]
+        finally:
+            guard.close()
+
+    @contextmanager
+    def editor_request(self, project, page):
+        with self.editor_condition:
+            session = self.editors.get(project)
+            if project and (session or page) and (not page or not session or session["page"] != page):
+                raise AppError("当前页面未持有项目，请关闭其他页面后重新打开。")
+            if session:
+                session["requests"] += 1
+        try:
+            yield
+        finally:
+            if session:
+                with self.editor_condition:
+                    session["requests"] -= 1
+                    self.editor_condition.notify_all()
 
     def project_lock(self, project):
         with self.lock:
@@ -1047,7 +1109,7 @@ class Workshop:
                         result = self._action(project, action, data, stream)
             finally:
                 self.progress[project] = {"stage": "idle", "message": ""}
-            if action in {"card", "manual", "generate", "revise", "selection", "review"}:
+            if action in {"card", "manual", "generate", "revise", "selection", "review"} and not result.get("unchanged"):
                 with database(self.paths[project]) as db:
                     db.execute("DELETE FROM settings WHERE key='workspace'")
             return result
@@ -1129,7 +1191,7 @@ class Workshop:
                         composer["text"].strip() == turn["question"] and composer["refs"] == data.get("refs", [])):
                     del workspace["chat_composer"]
                     db.execute("UPDATE settings SET value=? WHERE key='workspace'", (chat.encoded(workspace),))
-            return conversation
+                return chat.display_history(db, conversation)
 
     def writing_input(self, db, card, latest, conversation, action, data, profile):
         number = card["number"]
@@ -1186,7 +1248,12 @@ class Workshop:
             filename = clean_text(data.get("path"), "项目文件路径", 32767, True)
             identifier, already_opened, used_database = self.projects.open_snapshot(filename)
             self.paths = self.available_paths()
-            return {"project": identifier, "already_opened": already_opened, **({"used_database":True} if used_database else {})}
+            result = {"project": identifier, "already_opened": already_opened}
+            if used_database is None:
+                result["isolated_copy"] = True
+            elif used_database:
+                result["used_database"] = True
+            return result
         if action == "delete-project":
             name = next(item["name"] for item in self.projects.entries() if item["id"] == project)
             if data.get("confirm_name") != name:
@@ -1238,6 +1305,14 @@ class Workshop:
                     layout = get_setting(db, "layout")
             content = self.backup(project)
             content["workspace"] = data.get("workspace")
+            # A stale chat epoch must not prevent a manuscript recovery snapshot.
+            workspace = content["workspace"]
+            composer = workspace.get("chat_composer") if isinstance(workspace, dict) else None
+            discarded_refs = False
+            if isinstance(composer, dict) and composer.get("epoch") != content["writer_chat"]["epoch"]:
+                discarded_refs = bool(composer.get("refs"))
+                workspace["chat_composer"] = {"epoch":content["writer_chat"]["epoch"], "text":composer.get("text", ""), "refs":[]}
+
             stale_editor = action == "autosave" and data.get("layout", layout) != layout and isinstance(content["workspace"], dict)
             deleted = set(map(int, content.get("deleted_chapters", {})))
             if stale_editor and deleted:
@@ -1256,14 +1331,14 @@ class Workshop:
                                (json.dumps(content["workspace"], ensure_ascii=False),))
                     db.execute("INSERT OR REPLACE INTO settings VALUES ('workspace_checked','1')")
             # Upgrade a legacy working filename only after its portable snapshot is safe.
-            notice = ""
+            notice = "聊天已清空，未保存过期引用。待发送文字已保留。" if discarded_refs else ""
             if self.paths[project].suffix == ".sqlite3":
                 try:
                     with self.catalog_lock:
                         self.projects.relocate(project, str(target.parent))
                         self.paths = self.available_paths()
                 except (AppError, OSError, sqlite3.Error) as exc:
-                    notice = f"项目文件已保存，工作库仍使用原文件名。{exc}"
+                    notice += f"项目文件已保存，工作库仍使用原文件名。{exc}"
             if action == "autosave":
                 with database(self.paths[project]) as db:
                     db.execute("INSERT OR REPLACE INTO settings VALUES ('last_autosave_hash',?)", (snapshot_hash,))
@@ -1471,9 +1546,21 @@ class Workshop:
                     refs = [ref for ref in refs if ref not in retired]
                 if str(number) in refs:
                     raise AppError("参考章节不能包含本章。")
-                db.execute("""INSERT INTO chapters(number,title,goal,tags,refs,pacing) VALUES (?,?,?,?,?,?)
+                fields = dict(title=title, goal=goal, tags=tags, refs=",".join(refs), pacing=pacing)
+                if not data.get("create") and "expected_card" in data:
+                    # Compare stable chapter IDs, after converting display references.
+                    original = data["expected_card"]
+                    current = chapter(db, number)
+                    if not isinstance(original, dict) or original.keys() != fields.keys():
+                        raise AppError("无法核对原章节卡，请重新打开章节。")
+                    for key, value in fields.items():
+                        if value == original[key]:
+                            fields[key] = current[key]
+                        elif current[key] not in (original[key], value):
+                            raise AppError("该章节卡的同一字段已有其他修改。已保留你的输入，请复制后重新打开章节核对。")
+                db.execute("""INSERT INTO chapters(number,title,goal,tags,refs,pacing) VALUES (:number,:title,:goal,:tags,:refs,:pacing)
                     ON CONFLICT(number) DO UPDATE SET title=excluded.title,goal=excluded.goal,tags=excluded.tags,refs=excluded.refs,pacing=excluded.pacing""",
-                           (number, title, goal, tags, ",".join(refs), pacing))
+                           dict(number=number, **fields))
                 if data.get("create"):
                     if data.get("insert"):
                         chapter_store.move(db, number, target, True)
@@ -1528,6 +1615,26 @@ class Workshop:
             settings["reviewer"]["_stream"] = stream
             self.run_review(path, number, identifier, settings, project)
             return {"version": identifier}
+        if action == "stage-notes":
+            identifier = number_arg(data, "version")
+            notes = data.get("notes")
+            if notes is not None:
+                clean_text(notes, "暂存台账", 16000)
+            with database(path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = version(db, number, identifier)
+                key = f"note_draft:{identifier}"
+                if data.get("approval_token") != approval_token(row) or data.get("expected_notes") != row["notes"]:
+                    raise AppError("稿件或台账已更新，暂存前请核对。")
+                if notes is None:
+                    db.execute("DELETE FROM settings WHERE key=?", (key,))
+                else:
+                    db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, notes))
+                editor = json.loads(get_setting(db, "workspace", "null"))
+                if editor and editor["version"] == identifier:
+                    fallback = row["notes"] if chapter_store.has_record(row) else json.loads(row["report"] or "{}").get("notes", "")
+                    update_workspace(db, notes=fallback if notes is None else notes)
+            return {}
         if action in {"approve", "save-notes", "unapprove"}:
             identifier = number_arg(data, "version")
             review_enabled = self.ai_features()["review"]
@@ -1552,6 +1659,7 @@ class Workshop:
                     db.execute("UPDATE chapters SET canon=NULL WHERE number=? AND canon=?", (number, identifier))
                     return {"version": identifier}
 
+                db.execute("DELETE FROM settings WHERE key=?", (f"note_draft:{identifier}",))
                 notes = clean_text(data.get("notes", "" if action == "approve" else None), "定稿台账", 16000)
                 if action == "approve" and review_enabled and report is not None and data.get("override") is not True:
                     if not review_is_current(db, number, report, row["body"]):
@@ -1569,7 +1677,7 @@ class Workshop:
                     # Do not revive the old ledger after restart or overwrite an unrelated saved edit.
                     previous = row["notes"] if chapter_store.has_record(row) else (report or {}).get("notes", "")
                     if editor["notes"] in (previous, notes) or (
-                            action == "save-notes" and editor["notes"] == data.get("workspace_notes")):
+                            editor["notes"] == data.get("workspace_notes")):
                         update_workspace(db, notes=notes)
                 if action == "save-notes":
                     return {"notes": notes, "stale_versions": review_status(db, identifier)}
@@ -1663,20 +1771,23 @@ def handler(workshop, token):
             if self.headers.get("Host") != host or not path.path.startswith(prefix):
                 return self.json_response(404, {"error": "页面不存在。"})
             route = path.path[len(prefix):]
-            query = parse_qs(path.query)
+            query = parse_qs(path.query, keep_blank_values=True)
+            page = self.headers.get("X-Editor")
             if not post and not route:
                 return self.send_content(200, render(HTML.parent), "text/html; charset=utf-8")
             if not post and route == "icon.ico":
                 return self.send_content(200, icon_path().read_bytes(), "image/x-icon")
             project = query.get("project", ["main"])[0]
             session = {}
-            if not post and route == "state" and query.get("resume") == ["1"]:
+            if route in {"state", "action/open-editor"} and query.get("resume") == ["1"]:
                 session = getattr(self.server, "desktop_session", {})
                 if session.get("project") in workshop.paths:
                     project = session["project"]
-            if route == "state" and project not in workshop.paths:
+            if route in {"state", "action/open-editor"} and project and project not in workshop.paths:
+                if page and query.get("initial") != ["1"]:
+                    raise AppError("项目已不可用，请刷新后重试。")
                 project = next(iter(workshop.paths), "")
-            if project not in workshop.paths and route not in {"state", "action/new-project", "action/import-project", "action/pick-project-file", "action/fonts", "action/night-palette", "action/theme", "action/ai-features", "action/startup-intro", "progress"}:
+            if project not in workshop.paths and route not in {"state", "action/open-editor", "action/new-project", "action/import-project", "action/pick-project-file", "action/fonts", "action/night-palette", "action/theme", "action/ai-features", "action/startup-intro", "progress"}:
                 raise AppError("项目无效。")
             if not post and route == "progress":
                 return self.json_response(200, workshop.progress.get(project, {"stage":"idle", "message":""}))
@@ -1686,7 +1797,8 @@ def handler(workshop, token):
                     selected = int(query["version"][0]) if "version" in query else None
                 except ValueError:
                     raise AppError("章节或版本编号无效。") from None
-                result = workshop.state(project, chapter_number, selected, refresh=query.get("refresh") == ["1"])
+                with workshop.editor_request(project, page):
+                    result = workshop.state(project, chapter_number, selected, refresh=query.get("refresh") == ["1"])
                 if session:
                     result["desktop"] = dict(session)
                     if project and project == session.get("project") and session.get("version"):
@@ -1718,24 +1830,49 @@ def handler(workshop, token):
                 except (ValueError, UnicodeError, RecursionError):
                     raise AppError("请求格式错误或内容过长。") from None
                 action = route[len("action/"):]
-                if self.headers.get("Accept") == "text/event-stream" and action in MODEL_ACTIONS:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    def emit(event):
-                        self.wfile.write(("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode())
-                        self.wfile.flush()
+                if action == "open-editor":
+                    if not page or not re.fullmatch(r"[a-zA-Z0-9-]{8,80}", page):
+                        raise AppError("页面标识无效。")
+                    if not project:
+                        return self.json_response(200, {})
                     try:
-                        result = workshop.action(project, action, data, emit=emit)
-                    except AppError as error:
-                        emit({"error": str(error)})
-                    else:
-                        emit({"result": result})
+                        with workshop.open_editor(project, page):
+                            self.send_response(200)
+                            self.send_header("Content-Type", "text/event-stream")
+                            self.send_header("X-Project", project)
+                            self.send_header("Cache-Control", "no-store")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            self.close_connection = True
+                            while True:
+                                self.wfile.write(b": open\n\n")
+                                if select.select([self.connection], [], [], 15)[0]:
+                                    break
+                    except EditorBusy as exc:
+                        return self.json_response(409, {"error": str(exc)})
                     return
-                return self.json_response(200, workshop.action(project, action, data))
+                with workshop.editor_request(project, page):
+                    return self.perform_action(project, action, data)
             return self.json_response(404, {"error": "页面不存在。"})
+
+        def perform_action(self, project, action, data):
+            if self.headers.get("Accept") == "text/event-stream" and action in MODEL_ACTIONS:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                def emit(event):
+                    self.wfile.write(("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode())
+                    self.wfile.flush()
+                try:
+                    result = workshop.action(project, action, data, emit=emit)
+                except AppError as error:
+                    emit({"error": str(error)})
+                else:
+                    emit({"result": result})
+                return
+            return self.json_response(200, workshop.action(project, action, data))
 
         def run_request(self, post=False):
             try:

@@ -274,6 +274,63 @@ class WriterChatTests(unittest.TestCase):
         self.assertEqual(len(state["versions"]), 1)
         self.assertEqual(state["draft"]["body"], "甲乙丙丁")
 
+    def test_card_reference_uses_display_numbers_after_insert(self):
+        self.card(1)
+        self.card(2, refs="1")
+        self.act("card", number=1, create=True, insert=True, title="插章", goal="", tags="", refs="")
+        ref = dict(kind="card", chapter=2)
+        data = dict(epoch=0, number=2, refs=[ref])
+        chat = self.act("chat-preview", question="查看章节卡", **data)["payload"]
+        writer = self.act("write-preview", operation="generate", **data)["payload"]["context"]
+        for payload in (chat, writer):
+            shown = payload["references"][0]
+            card = json.loads(shown["text"])
+            self.assertEqual((shown["chapter"], card["number"], card["refs"]), (3, 3, "2"))
+        self.assertEqual(self.app.state("main")["chapters"][-1]["refs"], "1")
+        sent = self.send("谈谈这一章", 2, refs=[ref])
+        self.assertEqual(json.loads(sent["refs"][0]["text"])["number"], 3)
+        self.act("move-chapter", number=2, target=1, confirmed=True)
+        self.act("card", number=2, title="修改后标题", goal="", tags="", refs="1")
+        history = self.app.state("main")["writer_chat"]["turns"][0]["refs"][0]
+        preview = self.act("chat-preview", number=2, question="继续", epoch=0)["payload"]
+        for shown in (history, preview["discussion"][0]["references"][0]):
+            card = json.loads(shown["text"])
+            self.assertEqual((card["number"], card["refs"], card["title"]), (1, "3", "章 2"))
+        stored = self.app.backup("main")["writer_chat"]["turns"][0]["refs"][0]
+        self.assertEqual(json.loads(stored["text"])["number"], 2)
+
+    def test_unchanged_revision_keeps_workspace_and_staged_notes(self):
+        self.card(1)
+        version = self.manuscript(1, "原文")
+        editor = dict(active=1, version=version, number="1", title="章 1", goal="本章只作铺垫",
+                      tags="钥匙", refs="", body="原文", notes="暂存", instruction="润色",
+                      rules="", style="", override=False, next_plan={"title":"计划", "goal":""})
+        self.act("save-project", workspace=editor)
+        for refs in ([("原文",0)], [("原",0), ("文",1)]):
+            selection = [dict(kind="selection", chapter=1, version=version, text=t, start=p) for t,p in refs]
+            result = {"body":"原文"} if len(refs)==1 else {"edits":[{"id":"1","text":""},{"id":"2","text":""}]}
+            with patch.object(novel, "call_model", return_value=result):
+                self.assertTrue(self.act("selection", number=1, version=version, selections=selection)["unchanged"])
+            restored = novel.Workshop(self.directory).state("main",1)
+            self.assertEqual(restored["workspace"]["next_plan"]["title"], "计划")
+            self.assertEqual(restored["workspace"]["notes"], "暂存")
+            self.assertEqual(len(restored["versions"]), 1)
+
+    def test_stale_composer_does_not_block_manuscript_snapshots(self):
+        self.card(1)
+        version = self.manuscript(1, "原文")
+        self.act("chat-clear", epoch=0, confirmed=True)
+        for op in ("save-project", "autosave"):
+            editor = dict(active=1, version=version, number="1", title="章 1", goal="未提交目标",
+                          tags="钥匙", refs="", body="未提交正文", notes="", instruction="",
+                          rules="", style="", override=False, chat_composer={"epoch":0,"text":"待发",
+                          "refs":[{"kind":"message","turn":1,"side":"reply"}]})
+            result = self.act(op, workspace=editor)
+            saved = json.loads(Path(result["path"]).read_text(encoding="utf-8"))["workspace"]
+            self.assertEqual(saved["body"], "未提交正文")
+            self.assertEqual(saved["chat_composer"], {"epoch":1,"text":"待发","refs":[]})
+            self.assertIn("过期引用", result["notice"])
+
     def test_author_generates_using_named_chapter_from_older_history(self):
         self.card(3)
         self.card(12)

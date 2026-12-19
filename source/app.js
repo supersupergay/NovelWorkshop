@@ -37,7 +37,7 @@ function unsavedEdits(manuscriptOnly = false) {
     edits.push("章节卡（" + fields.join("、") + "）");
   }
   if (draftChanged()) edits.push("正文");
-  if ($("notes").value !== notesBaseline) edits.push("定稿台账");
+  if (notesChanged()) edits.push("定稿台账");
   if ($("rules").value !== rulesBaseline) edits.push("故事规则");
   if ($("style").value !== styleBaseline) edits.push("写作风格");
   if (reviewSettingsChanged()) edits.push("审稿要求");
@@ -50,7 +50,7 @@ function unsavedEdits(manuscriptOnly = false) {
 }
 function hasUnsavedManuscript() { return unsavedEdits(true).length > 0; }
 function canNavigate() {
-  const edits = unsavedEdits();
+  const edits = unsavedEdits().filter(item => !draft || item !== "定稿台账");
   return !edits.length || confirm("当前有未保存的编辑\n\n• " + edits.join("\n• ") + "\n\n继续切换将丢弃这些编辑。仍要切换吗？");
 }
 function updateButtons() {
@@ -78,7 +78,9 @@ function updateButtons() {
   $("move-chapter").disabled = busy || chapterAction === null;
   $("delete-chapter").disabled = busy || chapterAction === null || Boolean(chapterAction.latest);
   $("body").disabled = false;
-  $("body").readOnly = busy;
+  $("body").readOnly = busy || !project || Boolean(editor?.closed);
+  $("notes").readOnly = !project;
+  paintNoteStatus();
   $("send-comment-reply").disabled = busy || !comment || !state.commentary || !state.can_comment || state.commentary_stale || !applied.commentator?.configured;
   $("delete-comment").disabled = busy || !state.commentary;
   updateChatButtons();
@@ -103,10 +105,44 @@ function updateButtons() {
   paintCardStatus();
   paintCommentChecklist();
 }
+const editorID = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+let editor = null;
+async function openEditorSession(target, opening, resume) {
+  const params = new URLSearchParams({project:target});
+  if (opening) params.set("initial", "1");
+  if (resume) params.set("resume", "1");
+  const response = await fetch("action/open-editor?" + params, {
+    method:"POST", headers:{"Content-Type":"application/json", "X-Editor":editorID}, body:"{}"
+  });
+  if (!response.ok) {
+    const error = Error((await response.json()).error || "打开项目失败。");
+    error.occupied = response.status === 409;
+    throw error;
+  }
+  const id = response.headers.get("X-Project");
+  if (!id) return null;
+  const reader = response.body.getReader();
+  const session = {id, closed:false, release() {
+    this.closed = true;
+    reader.cancel().catch(() => {});
+  }};
+  // The server owns the file lock until this connection closes. Never write
+  // from a disconnected editor, even if another page has since acquired it.
+  (async () => {
+    try { while (!(await reader.read()).done) {} } catch {}
+    if (!session.closed && editor === session) {
+      $("body").readOnly = true;
+      status("项目连接已断开，请复制未保存的编辑，再重新打开项目。", true);
+    }
+    session.closed = true;
+  })();
+  return session;
+}
 async function request(path, data, params = {}) {
   const query = new URLSearchParams({project, ...params});
   const config = data === undefined ? {} :
     {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)};
+  config.headers = {...config.headers, "X-Editor":editorID};
   const response = await fetch(path + "?" + query, config);
   const result = await response.json();
   if (!response.ok) throw Error(result.error || "请求失败。");
@@ -170,7 +206,7 @@ async function action(name, data) {
   try {
     if (model.test) return await request("action/" + name, payload, {project:owner.project});
     const response = await fetch("action/" + name + "?" + new URLSearchParams({project:owner.project}), {
-      method:"POST", headers:{"Content-Type":"application/json", Accept:"text/event-stream"},
+      method:"POST", headers:{"Content-Type":"application/json", "X-Editor":editorID, Accept:"text/event-stream"},
       body:JSON.stringify({...payload, stream_id:id, preview})
     });
     if (!response.ok) throw Error((await response.json()).error || "生成失败。");
@@ -272,12 +308,44 @@ function previousPage() {
   try { return JSON.parse(sessionStorage.getItem(location.pathname)); } catch { return null; }
 }
 async function load(number = null, version = null, start = false, target = project) {
-  let workspace = null, saved = null, unavailable = false;
-  const opening = start && !displayedLocation;
+  if (draft && (start || number !== active || version !== draft.id)) await stageNotes();
+  if (!start) return readEditor(number, version, target);
+  const opening = !displayedLocation;
   const page = opening && previousPage();
+  target = page?.project || target;
+  const resume = opening && !page?.project;
+  const old = editor;
+  const conflict = $("project-conflict");
+  conflict.hidden = true;
+  let next;
+  try {
+    next = old && !old.closed && target === old.id ? old : await openEditorSession(target, opening, resume);
+  } catch (error) {
+    if (!error.occupied) throw error;
+    conflict.textContent = error.message;
+    conflict.hidden = false;
+    if (old && !state.removed) {
+      if (!$("project-settings").open) openEditor("project-settings", "project-select");
+      throw error;
+    }
+    next = null;
+  }
+  try {
+    const unavailable = await readEditor(number, version, next?.id || "", true, page, resume && !!next);
+    editor = next;
+    if (old && old !== next) old.release();
+    if (!conflict.hidden) openEditor("project-settings", "project-select");
+    return unavailable;
+  } catch (error) {
+    if (next && next !== old) next.release();
+    throw error;
+  }
+}
+async function readEditor(number, version, target, start=false, page=null, restore=false) {
+  let workspace = null, saved = null, unavailable = false;
   if (start) {
-    const initial = await readState({project:page ? page.project : target, ...(opening && !page ? {resume:1} : {})});
-    if (!opening && initial.project_id !== target) throw Error("项目已不可用，请刷新后重试。");
+    const initial = await readState({project:target, ...(restore ? {resume:1} : {})});
+    if (initial.project_id !== target) throw Error("项目已不可用，请刷新后重试。");
     target = initial.project_id;
     number = initial.chapters[0]?.number ?? null;
     saved = page || initial.desktop;
@@ -323,12 +391,30 @@ async function load(number = null, version = null, start = false, target = proje
   // Follow new revisions on restart unless the reader explicitly chose an older draft.
   const history = draft && draft.id !== chapter?.latest ? draft.id : null;
   displayedLocation = {project, chapter:active, version:history};
-  rememberPage(displayedLocation);
+  if (target) rememberPage(displayedLocation);
   if (start) {
     if ($("project-settings").open) $("project-settings").close();
     switchPanel("body");
   }
   return unavailable;
+}
+function notesChanged() {
+  return $("notes").value !== (draft?.note_draft ?? notesBaseline);
+}
+function paintNoteStatus() {
+  const hint = $("note-state");
+  hint.hidden = !draft || (!notesChanged() && draft.note_draft == null);
+  hint.textContent = notesChanged() ? "切换稿件时将暂存这份记录。" :
+    "已恢复本稿的暂存记录。点击「保存记录」或「确认定稿」后才会写入正式台账。";
+}
+$("notes").oninput = paintNoteStatus;
+async function stageNotes() {
+  if (!draft || !notesChanged()) return;
+  const notes = $("notes").value === notesBaseline ? null : $("notes").value;
+  await action("stage-notes", {...ledgerTarget(), notes});
+  draft.note_draft = notes;
+  if (state.workspace?.version === draft.id) state.workspace.notes = $("notes").value;
+  paintNoteStatus();
 }
 function ledgerNotes() {
   if (draft?.approved || draft?.notes_saved || draft?.notes) return draft.notes;
@@ -338,6 +424,7 @@ function paint() {
   $("build-version").textContent = state.build_version;
   $("project-tag").textContent = state.project_name || "无项目";
   $("project-select").replaceChildren();
+  if (!project) $("project-select").append(option("", "请选择未打开的项目"));
   for (const entry of state.projects) {
     const option = el("option", entry.name);
     option.value = entry.id;
@@ -376,7 +463,8 @@ function paint() {
   paintVersionTools();
   $("instruction").value = "";
   $("override").checked = Boolean(state.manual_accept);
-  $("notes").value = notesBaseline = ledgerNotes();
+  notesBaseline = ledgerNotes();
+  $("notes").value = draft?.note_draft ?? notesBaseline;
   paintReview();
   paintManuscript();
   paintChat();
@@ -629,6 +717,7 @@ async function savePersona() {
 async function writeThenReview(name, data) {
   const automatic = aiFeatures().review && $("auto-review").checked;
   const persona = $("commentator-persona").value, reply = $("comment-reply").value;
+  await stageNotes();
   const result = await action(name, data);
   if (result.unchanged) {
     status("创作助手保留了全部选段原文，未创建新版本。");
@@ -662,7 +751,7 @@ function requireCleanDraft() {
 }
 async function keepEdits(number, id) {
   const unsavedPersona = $("commentator-persona").value, unsavedReply = $("comment-reply").value;
-  const unsavedNotes = $("notes").value !== notesBaseline ? $("notes").value : null;
+  const unsavedNotes = (!draft || id === draft.id) && notesChanged() ? $("notes").value : null;
   const instruction = $("instruction").value;
   const unsavedRules = $("rules").value !== rulesBaseline ? $("rules").value : null;
   const unsavedReview = reviewSettingsChanged() ? $("review_requirements").value : null;
@@ -743,6 +832,7 @@ $("clean-drafts").onclick = () => task(null, async () => {
   const removed = new Set(selected.map(c => Number(c.value)));
   const {canon} = state.chapters.find(chapter => chapter.number === active);
   let warning = finals ? "\n\n所选稿件包含 " + finals + " 个已定稿版本。对应的定稿正文和台账也将删除。" : "";
+  warning += "\n这些版本的暂存台账也会删除。";
   if (removed.has(canon)) warning += "\n删除当前定稿后，本章将变为未定稿。需要手动确认定稿才能重新指定版本。";
   if (!confirm("永久删除所选 " + selected.length + " 个稿件版本，共 " + characters + " 字符？删除后无法在当前项目恢复。" + warning)) return;
   await action("clean-drafts", {number:active,versions:[...removed],confirmed:true,confirmed_final:Boolean(finals),expected_canon:canon});
@@ -904,9 +994,9 @@ function paintFeatureChanges() {
   paintChapterList();
   paintChapterProgress(state.chapters.find(chapter => chapter.number === active));
   paintVersionPicker();
-  if ($("notes").value === notesBaseline) {
-    $("notes").value = notesBaseline = ledgerNotes();
-  }
+  const followLedger = !notesChanged() && draft?.note_draft == null;
+  notesBaseline = ledgerNotes();
+  if (followLedger) $("notes").value = notesBaseline;
   paintManuscript();
   updateButtons();
 }
@@ -1044,7 +1134,7 @@ async function autosaveTick() {
     autosaveDue.set(savingProject, Date.now() + AUTOSAVE_MS);
     savedWorkspaces.set(savingProject, true);
     if (savingProject !== project) return;
-    $("autosave-state").textContent = JSON.stringify(captured) !== JSON.stringify(captureWorkspace()) ? "快照已保存，随后编辑待保存" : statusText(result.skipped ? "已由其他页面自动保存，保留最近两份" : "自动保存完成：" + result.path + (result.notice ? "。" + result.notice : ""));
+    $("autosave-state").textContent = JSON.stringify(captured) !== JSON.stringify(captureWorkspace()) ? "快照已保存，随后编辑待保存" : statusText(result.skipped ? "内容无变化，保留最近两份自动保存" : "自动保存完成：" + result.path + (result.notice ? "。" + result.notice : ""));
   } catch (error) {
     // A failed save never causes a write/review retry or removes editor content.
     autosaveDue.set(savingProject, Date.now() + 60000);
@@ -1128,7 +1218,7 @@ function captureWorkspace() {
     value[key] = $(key).value;
   value.next_plan = nextPlan();
   if (active === null && insertingChapter) value.insert_chapter = true;
-  value.chat_composer = {epoch: conversation().epoch, text:$("chat-input").value, refs:pendingRefs};
+  if ($("chat-input").value || pendingRefs.length) value.chat_composer = {epoch: conversation().epoch, text:$("chat-input").value, refs:pendingRefs};
   value.commentator_persona = $("commentator-persona").value;
   value.comment_reply = $("comment-reply").value;
   return value;
@@ -1188,6 +1278,7 @@ $("create-project").onclick = () => {
   }
   return task("新建项目……", async () => {
     $("new-project-hint").textContent = "";
+    await stageNotes();
     let result;
     try { result = await action("new-project", {name,directory}); }
     catch (error) { $("new-project-hint").textContent = error.message; throw error; }
@@ -1269,7 +1360,9 @@ $("delete-comment").onclick = () => {
 $("project-delete").onclick = () => {
   if (!project || !confirm("删除项目「" + state.project_name + "」？它会从项目列表移除；建议先保存项目文件。")) return;
   task("删除项目……", async () => {
+    await stageNotes();
     const result = await action("delete-project", {confirm_name:state.project_name});
+    state.removed = true;
     await load(null, null, true, result.project);
     status("项目已删除。本机仍保留恢复用的数据副本。");
   });
@@ -1313,6 +1406,7 @@ async function drainProjectSaves() {
         if (owner && owner !== project) throw Error("项目已切换，请在原项目中重新保存。");
         if (!shortcut && $("save-directory").value.trim() !== state.save_directory)
           throw Error("请先应用修改后的保存目录。");
+        await stageNotes();
         let versionMessage = "", versionError = false;
         if (shortcut && area.value.trim() && (active === null || (draftChanged() && !cardChanged()))) {
           try {
@@ -1367,10 +1461,12 @@ $("project-open").onclick = () => {
     }
     if (!pathToOpen) return;
     status("读取项目文件……");
+    await stageNotes();
     const result = await action("import-project", {path:pathToOpen});
     pathField.value = "";
     await load(null, null, true, result.project);
-    const message = result.used_database ? "已使用同名工作数据库：" : result.already_opened ? "已打开本机项目：" : "已读取项目：";
+    const message = result.isolated_copy ? "同名工作库与快照无法确认属于同一项目，已单独打开快照副本，原文件保留：" :
+      result.used_database ? "已使用同名工作数据库：" : result.already_opened ? "已打开本机项目：" : "已读取项目：";
     status(message + state.project_name + " · " + state.save_directory);
   });
 };
@@ -1441,12 +1537,15 @@ $("generate").onclick = () => task(null, async () => {
   await prepareWriting("generate", {number:active}, "生成第 " + displayed(active) + " 章正文");
 });
 function cardPayload(input) {
-  return {...input, number:active ?? input.number, display_refs:true, create:active === null, insert:insertingChapter};
+  const card = state.chapters.find(item => item.number === active);
+  const expected_card = card && Object.fromEntries(["title", "goal", "tags", "refs", "pacing"].map(key => [key, card[key]]));
+  return {...input, number:active ?? input.number, display_refs:true, create:active === null, insert:insertingChapter, expected_card};
 }
 async function saveManuscript() {
   const body = $("body").value;
   const creating = active === null;
   if (!creating && cardChanged()) throw Error("请先保存章节卡。");
+  await stageNotes();
   const result = creating ? await action("card", {...cardPayload(cardInput()), body}) :
     await action("manual", {number:active, version:draft?.id, body});
   if (creating) cardBaseline = JSON.stringify(cardInput());
@@ -1460,6 +1559,7 @@ $("manual").onclick = () => task("保存正文版本……", async () => {
 $("review").onclick = () => modelTask("正在独立审稿……", async () => {
   requireCleanDraft();
   requireAppliedProfiles(["reviewer"]);
+  await stageNotes();
   await action("review", {number:active, version:draft.id});
   await keepEdits(active, draft.id);
   status("当前版本审稿已完成。");
@@ -1495,6 +1595,7 @@ $("save-notes").onclick = () => task(null, async () => {
   const workspace_notes = state.workspace?.version === draft.id ? state.workspace.notes : undefined;
   const result = await action("save-notes", {...ledgerTarget(), notes:$("notes").value, workspace_notes});
   $("notes").value = notesBaseline = draft.notes = result.notes;
+  draft.note_draft = null;
   draft.notes_saved = 1;
   if (state.workspace?.version === draft.id) state.workspace.notes = result.notes;
   updateReviewStatus(result.stale_versions);
@@ -1511,7 +1612,9 @@ $("approve").onclick = () => task("写入定稿……", async () => {
   const notesOnly = target.expected_canon === draft.id && $("notes").value.trim() !== draft.notes;
   const override = aiFeatures().review && $("override").checked;
   const notes = $("notes").value;
-  await action("approve", {...target, notes, override});
+  const workspace_notes = state.workspace?.version === draft.id ? state.workspace.notes : undefined;
+  await action("approve", {...target, notes, override, workspace_notes});
+  draft.note_draft = null;
   notesBaseline = notes;
   await keepEdits(active, draft.id);
   status(notesOnly ? "台账已更新，正文版本不变。" : "正文和台账已一起定稿。");
@@ -1547,13 +1650,19 @@ function desktopCloseState() {
     discussion:parseInt($("commentary-section").style.getPropertyValue("--discussion-width"), 10)};
 }
 window.addEventListener("pagehide", () => {
-  if (displayedLocation) rememberPage(desktopCloseState());
+  if (displayedLocation?.project) rememberPage(desktopCloseState());
+  editor?.release();
 });
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 window.addEventListener("beforeunload", event => {
   if (needsExitConfirmation()) { event.preventDefault(); event.returnValue = ""; }
 });
 task("正在加载……", async () => {
   const unavailable = await load(null, null, true);
+  if (!$("project-conflict").hidden) {
+    status($("project-conflict").textContent, true);
+    return;
+  }
   if (unavailable) {
     status("上次的项目暂不可用。" + (project ? "已打开「" + state.project_name + "」。" : "请检查原保存目录。"), true);
   } else {

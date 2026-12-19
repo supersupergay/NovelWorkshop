@@ -71,6 +71,51 @@ class RecoveryTests(unittest.TestCase):
             db.execute("DELETE FROM settings WHERE key='workspace_checked'")
         self.assertIsNone(novel.Workshop(self.root).state("main")["workspace"])
 
+    def test_staged_ledger_is_version_specific_portable_and_never_canon(self):
+        self.act("approve", number=1, version=self.version, notes="正式记录")
+        def stage(identifier, notes):
+            draft = self.app.state("main",1,identifier)["draft"]
+            self.act("stage-notes", number=1, version=identifier, notes=notes,
+                     expected_notes=draft["notes"], approval_token=draft["approval_token"])
+        stage(self.version, "　暂存记录\n")
+        later = self.act("manual", number=1, version=self.version, body="另一稿")["version"]
+        self.assertIsNone(self.app.state("main",1)["draft"]["note_draft"])
+        stage(later, "")
+        self.app = novel.Workshop(self.root)
+        first = self.app.state("main",1,self.version)["draft"]
+        self.assertEqual((first["note_draft"], first["notes"]), ("　暂存记录\n", "正式记录"))
+        file = Path(self.act("save-project")["path"])
+        copy = self.root / "副本.novelproj"
+        copy.write_bytes(file.read_bytes())
+        book = self.act("import-project", path=str(copy))["project"]
+        self.assertEqual(self.app.state(book,1,self.version)["draft"]["note_draft"], "　暂存记录\n")
+        self.assertEqual(self.app.state(book,1,later)["draft"]["note_draft"], "")
+        self.act("save-notes", number=1, version=self.version, notes="提交")
+        self.assertIsNone(self.app.state("main",1,self.version)["draft"]["note_draft"])
+        self.act("clean-drafts", number=1, versions=[later], confirmed=True)
+        self.assertNotIn("note_drafts", self.app.backup("main"))
+        self.act("save-project")
+
+    def test_stale_card_merges_independent_changes_and_refuses_conflicts(self):
+        original = dict(title="初章", goal="", tags="", refs="", pacing="")
+        self.act("card", number=1, **dict(original, goal="新目标"))
+        self.act("card", number=1, expected_card=original, **dict(original, title="新标题"))
+        with self.assertRaisesRegex(novel.AppError, "同一字段"):
+            self.act("card", number=1, expected_card=original, **dict(original, title="不同标题"))
+        card = self.app.state("main")["chapters"][0]
+        self.assertEqual((card["goal"], card["title"]), ("新目标", "新标题"))
+
+    def test_removing_active_version_restores_surviving_staged_ledger(self):
+        first = self.app.state("main", 1)["draft"]
+        self.act("stage-notes", number=1, version=self.version, notes="首稿记录",
+                 expected_notes="", approval_token=first["approval_token"])
+        later = self.act("manual", number=1, version=self.version, body="另一稿")["version"]
+        self.act("save-project", workspace=dict(self.editor, version=later, body="另一稿"))
+        self.act("clean-drafts", number=1, versions=[later], confirmed=True)
+        state = novel.Workshop(self.root).state("main", 1)
+        self.assertEqual(state["workspace"]["notes"], "首稿记录")
+        self.assertFalse(state["workspace_dirty"])
+
     def test_clean_workspace_does_not_pin_history(self):
         self.act("manual", number=1, version=self.version, body="新稿")
         self.act("save-project", workspace=dict(self.editor, body="原文"))

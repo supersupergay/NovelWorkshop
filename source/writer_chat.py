@@ -129,12 +129,39 @@ def pin(db, chat, ref):
     raise AppError("未知参考资料类型。")
 
 
+def card_text(ref, ordering):
+    # Keep the historical fields and stable IDs on disk. Resolve them only
+    # for display and model input, including after another move or insertion.
+    if ref["chapter"] not in ordering:
+        return ref["text"]
+    try:
+        card = json.loads(ref["text"])
+        if isinstance(card, dict) and isinstance(card.get("refs"), str):
+            card["number"] = ordering[ref["chapter"]]
+            card["refs"] = re.sub(r"[0-9]{1,9}", lambda m: str(ordering.get(int(m[0]), m[0])), card["refs"])
+            return encoded(card)
+    except (ValueError, RecursionError):
+        pass  # Older snapshots may store the quotation as plain text.
+    return ref["text"]
+
+
+def display_history(db, conversation):
+    ordering = positions(db)
+    for turn in conversation["turns"]:
+        for ref in turn["refs"]:
+            if ref["kind"] == "card":
+                ref["text"] = card_text(ref, ordering)
+    return conversation
+
+
 def expand(db, ref, ordering=None):
     data = dict(ref)
     if ref["kind"] == "draft":
         data["text"] = draft_body(db, ref["chapter"], ref["version"])
     if ref.get("chapter") is not None:
         ordering = positions(db) if ordering is None else ordering
+        if ref["kind"] == "card":
+            data["text"] = card_text(ref, ordering)
         data["chapter"] = ordering.get(ref["chapter"])
         data["label"] = re.sub(r"^(?:第 \d+ 章|已删除章节)", chapter_label(ordering, ref["chapter"]), ref["label"])
     return data

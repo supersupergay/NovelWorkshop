@@ -264,6 +264,14 @@ def main():
             page.locator("#home-link").click()
             for control in ("tab-review", "tab-chat", "open-commentary"):
                 expect(page.locator("#" + control)).to_be_hidden()
+            # The default book is occupied. A new window must not read it,
+            # but must still offer the project picker and project creation.
+            second = browser.new_page()
+            second.goto(url)
+            expect(second.locator("#project-conflict")).to_contain_text("其他页面")
+            expect(second.locator("#project-settings")).to_be_visible()
+            assert second.evaluate("project === '' && !draft && !state.chapters.length")
+            second.close()
             check_writing_desk(page, root)
             check_selection_and_menus(page)
             page.locator("#project-link").first.click()
@@ -555,9 +563,10 @@ def main():
             expect(other.locator("#local-intro")).to_be_hidden()
             other.locator("#project-link").first.click()
             other.locator("#project-select").select_option(project)
-            expect(other.locator("#project-settings")).to_be_hidden()
-            expect(other.locator("#body")).to_have_value("纸上有一行字。")
-            other.locator("#body").fill("另一页的未保存修改")
+            expect(other.locator("#project-conflict")).to_contain_text("已在其他页面")
+            expect(other.locator("#project-select")).to_have_value("main")
+            assert other.evaluate("project === 'main' && state.project_id === 'main'")
+            expect(other.locator("#body")).not_to_have_value("纸上有一行字。")
             page.locator("#chapters .chapter-more").first.click()
             page.locator("#open-move-chapter").click()
             page.locator("#move-target").fill("3")
@@ -565,20 +574,17 @@ def main():
             page.locator("#move-chapter").click()
             expect(page.locator("#move-chapter-dialog")).to_be_hidden()
             expect(page.locator("#number")).to_have_value("3")
-            expect(other.locator("#number")).to_have_value("1")
-            # A busy tab defers autosave. Wait for both editors to settle and
-            # verify the write in each tab before inspecting the files.
-            for tab, body in ((page, "纸上有一行字。"), (other, "另一页的未保存修改")):
-                tab.wait_for_function("() => !busy && !savingProjects.has(project)")
-                assert tab.evaluate("project") == project
-                expect(tab.locator("#body")).to_have_value(body)
-                tab.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
-                expect(tab.locator("#autosave-state")).to_contain_text("自动保存完成")
+            page.wait_for_function("() => !busy && !savingProjects.size")
+            page.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
+            expect(page.locator("#autosave-state")).to_contain_text("自动保存完成")
             snapshots = [json.loads(p.read_text(encoding="utf-8")) for p in book_directory.glob("*自动保存.novelproj")]
-            bodies = {s["workspace"]["body"] for s in snapshots}
-            assert bodies == {"纸上有一行字。","另一页的未保存修改"}, bodies
-            assert all(s["workspace"]["number"] == "3" for s in snapshots)
+            assert snapshots and all(s["workspace"]["number"] == "3" and
+                                     s["workspace"]["body"] == "纸上有一行字。" for s in snapshots)
             other.close()
+            # Closing a tab releases its book even without an explicit switch.
+            replacement = open_page(url)
+            assert replacement.evaluate("project === 'main'")
+            replacement.close()
             open_writer_profile(page)
             expect(page.locator("#writer-connection")).to_have_text("未配置")
             expect(page.locator("#writer-base")).to_be_hidden()
@@ -602,6 +608,10 @@ def main():
                     expect(page.locator("#preview-title")).to_have_text("当前参考")
                     page.locator("#preview-close").click()
                 page.locator("#auto-review").uncheck()
+                page.wait_for_function("() => !busy")
+                page.locator("#tab-ledger").click()
+                page.locator("#notes").fill("原稿的暂存记录")
+                page.locator("#tab-review").click()
                 page.evaluate("""() => {
                     const area = $("body");
                     area.focus();
@@ -620,6 +630,31 @@ def main():
                 expect(page.locator("#chat-selection")).to_be_hidden()
                 expect(page.locator("#stream-text")).to_have_text("选段 1 信笺上 选段 2 两行")
                 expect(page.locator("#version option")).to_have_count(2)
+                expect(page.locator("#notes")).to_have_value("")
+                page.locator("#tab-ledger").click()
+                page.locator("#notes").fill("新稿的暂存记录")
+                page.locator("#version").select_option(index=1)
+                expect(page.locator("#notes")).to_have_value("原稿的暂存记录")
+                assert page.evaluate("draft.notes === '' && !draft.notes_saved")
+                page.locator("#save-notes").click()
+                page.wait_for_function("() => !busy && draft.notes_saved")
+                page.locator("#version").select_option(index=0)
+                expect(page.locator("#notes")).to_have_value("新稿的暂存记录")
+                expect(page.locator("#note-state")).to_be_visible()
+                # A newer edit in an automatic snapshot takes precedence over
+                # the version's previously staged text on recovery.
+                page.locator("#notes").fill("自动保存时的新编辑")
+                page.evaluate("async () => {autosaveDue.set(project,0);await autosaveTick()}")
+                expect(page.locator("#autosave-state")).to_contain_text("自动保存完成")
+                recovery = sorted(book_directory.glob("*自动保存.novelproj"))[-1]
+                restored = open_page(url)
+                restored.locator("#project-link").first.click()
+                restored.locator("#import-project-path").evaluate("(input, path) => input.value = path", str(recovery))
+                restored.locator("#project-open").click()
+                expect(restored.locator("#project-tag")).to_have_text(recovery.stem)
+                expect(restored.locator("#notes")).to_have_value("自动保存时的新编辑")
+                restored.close()
+                page.locator("#notes").fill("新稿的暂存记录")
                 page.locator("#tab-chat").click()
                 page.locator("#generate").click()
                 page.locator("#preview-confirm").click()
@@ -675,6 +710,7 @@ def main():
             page.locator("#project-link").first.click()
             page.locator("#project-select").select_option(project)
             expect(page.locator("#body")).to_have_value("信笺上有两行字。")
+            expect(page.locator("#notes")).to_have_value("新稿的暂存记录")
             if os.name == "nt":
                 open_writer_profile(page)
                 expect(page.locator("#writer-key-state")).to_contain_text("密钥已配置")
@@ -690,7 +726,7 @@ def main():
                 expect(page.locator("#writer-key-state")).to_contain_text("尚未配置密钥")
                 page.close()
         browser.close()
-    print("PASS: browser project creation, editing, literal @, two-tab snapshots, live stream cancellation and restart recovery")
+    print("PASS: browser project creation, editing, literal @, exclusive project access, versioned ledger drafts, live stream cancellation and restart recovery")
 
 
 if __name__ == "__main__":
