@@ -1,15 +1,17 @@
-# 长篇工坊 v1.2
+# 长篇工坊 v1.3
 
 **一款完全在本机运行的 Windows 长篇小说写作台。** 无需注册、联网或配置 AI，即可进行文学创作。
 
-[下载 Windows x64 便携版（含源码）](https://github.com/supersupergay/NovelWorkshop/releases/download/v1.2/NovelWorkshop_v1.2_Windows_x64.zip) · [使用与恢复说明](source/DESKTOP.md) · [源码与测试](source/README.md)
+[下载 Windows x64 便携版（含源码）](https://github.com/supersupergay/NovelWorkshop/releases/latest) · [使用与恢复说明](source/DESKTOP.md) · [源码与测试](source/README.md)
 
-解压后双击 `NovelWorkshop_v1.2.exe`，直接进入独立写作窗口。程序使用系统自带的 WebView2。若提示缺少运行时，请安装[微软 Evergreen Runtime x64](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。
+下载最新发布页中的 Windows x64 压缩包，完整解压后双击对应版本的 `NovelWorkshop` 可执行文件，直接进入独立写作窗口。程序使用系统自带的 WebView2。若提示缺少运行时，请安装[微软 Evergreen Runtime x64](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。
 
-升级前请先在旧版保存项目，将快照复制到独立目录，再关闭旧版。旧版可能无法读取含有新版台账记录或评论范围的快照。
+升级前请先在旧版保存项目，将快照复制到独立目录，再关闭旧版。旧版可能无法读取含有项目标识和暂存台账的新版快照。
 
 ## 在本地写作
 
+- 同一个项目一次只能在一个页面或窗口打开。切换项目或关闭原页面后可在其他页面打开。新建项目前会检查保存目录里的同名工作库和快照。
+- 切换稿件、生成正文、改稿或保存项目时，未提交的台账按原稿件版本暂存。回到原稿可继续编辑。点击「保存记录」或「确认定稿」后才写入正式台账。
 - 章节卡标题选填，插入章节时自动按位置编号。也可以直接写正文，首次保存为新版本时会一并创建章节卡。点击进度条可打开章节卡、审稿或定稿台账。左右边栏都可收起，腾出更多写作空间。
 - 在任意页面按 **Ctrl+S** 保存项目。若有正在进行的任务，保存会排队等待。已保存章节卡的正文有改动时，快捷键也会保存新版本。若正在修改已有章节卡，项目快照会保留未提交的编辑。可回看和比较历次修改，按正文版本保存台账记录、取消定稿或确认定稿。
 - 按住 **Ctrl** 拖选多处正文，可一起复制。启用创作助手后，在已保存的正文上点击「引用选段到聊天」，各段会按原文顺序加入本轮引用。点击正文外仍保留高亮，切换章节或稿件后清除。浮动按钮固定在正文区内靠上、水平居中的位置。

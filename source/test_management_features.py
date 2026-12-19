@@ -137,16 +137,78 @@ class ManagementTests(unittest.TestCase):
 
     def test_open_project_can_use_same_name_legacy_working_database(self):
         source = self.root / "旧书.novelproj"
-        source.write_text(json.dumps({**self.app.backup("main"), "name":source.stem}), encoding="utf-8")
         database = source.with_suffix(".sqlite3")
         novel.initialize(database)
         with novel.database(database) as db:
             db.execute("INSERT INTO settings VALUES ('rules', '旧工作库中的规则')")
+            uid = novel.get_setting(db, "book_uid")
+        source.write_text(json.dumps({**self.app.backup("main"), "name":source.stem, "book_uid":uid}), encoding="utf-8")
         opened = self.action("import-project", path=str(source))
         book = opened["project"]
         self.assertTrue(opened["used_database"])
         self.assertEqual(self.app.paths[book], database)
         self.assertEqual(self.app.state(book)["rules"], "旧工作库中的规则")
+
+    def test_unrelated_or_unknown_companion_opens_isolated_copy(self):
+        for name, legacy in (("旧书未标识", True), ("另一本书", False)):
+            source = self.root / (name + ".novelproj")
+            working = source.with_suffix(".noveldb")
+            novel.initialize(working)
+            with novel.database(working) as db:
+                db.execute("INSERT INTO settings VALUES ('rules','乙项目')")
+            snapshot = {**self.app.backup("main"), "rules":"甲项目"}
+            if legacy:
+                del snapshot["book_uid"]
+            source.write_text(json.dumps(snapshot), encoding="utf-8")
+            original = source.read_bytes()
+            result = self.action("import-project", path=str(source))
+            self.assertTrue(result["isolated_copy"])
+            book = result["project"]
+            self.assertNotEqual(self.app.paths[book], working)
+            self.assertEqual(self.app.state(book)["rules"], "甲项目")
+            saved = self.app.action(book, "save-project", {})
+            self.assertNotEqual(Path(saved["path"]), source)
+            self.assertEqual(source.read_bytes(), original)
+            with novel.database(working) as db:
+                self.assertEqual(novel.get_rules(db), "乙项目")
+
+    def test_registered_source_rejects_a_replaced_working_database(self):
+        source = self.root / "本地项目.novelproj"
+        source.write_text(json.dumps(self.app.backup("main")), encoding="utf-8")
+        book = self.action("import-project", path=str(source))["project"]
+        self.app.action(book, "save-project", {})
+        original = source.read_bytes()
+        path = self.app.paths[book]
+        path.rename(path.with_suffix(".previous"))
+        novel.initialize(path)
+        with self.assertRaisesRegex(novel.AppError, "不匹配"):
+            self.action("import-project", path=str(source))
+        with self.assertRaisesRegex(novel.AppError, "不匹配"):
+            self.app.action(book, "save-project", {})
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_create_checks_companion_files_and_case(self):
+        for index, ext in enumerate((".novelproj", ".sqlite3", ".JSON", ".NOVELDB")):
+            directory = self.root / f"folder{index}"
+            directory.mkdir()
+            original = directory / ("Book" + ext)
+            original.write_bytes(b"preserve")
+            with self.assertRaisesRegex(novel.AppError, "同名"):
+                self.action("new-project", name="book", directory=str(directory))
+            self.assertEqual(list(directory.iterdir()), [original])
+            self.assertEqual(original.read_bytes(), b"preserve")
+
+    def test_exclusive_editor_per_database_across_servers(self):
+        other = novel.Workshop(self.root)
+        with self.app.open_editor("main", "first"):
+            with self.assertRaises(novel.EditorBusy), other.open_editor("main", "second"):
+                self.fail("accepted a second page")
+            with self.assertRaises(novel.AppError), self.app.editor_request("main", "second"):
+                self.fail("accepted a stale write")
+            with self.app.editor_request("main", "first"):
+                self.action("rules", rules="编辑中")
+        with other.open_editor("main", "second"):
+            self.assertEqual(other.state("main")["rules"], "编辑中")
 
     def test_old_demo_hidden_without_erasing_its_database(self):
         old = self.root/'demo.sqlite3'

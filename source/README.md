@@ -1,4 +1,4 @@
-# 长篇工坊 v1.2 源码
+# 长篇工坊 v1.3 源码
 
 [使用说明](../README.md)涵盖项目恢复、模型配置、写作与导出。单独下载源码包时可查阅 [GitHub 上的使用说明](https://github.com/supersupergay/NovelWorkshop#readme)。
 

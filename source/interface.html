@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="icon.ico" type="image/x-icon">
-<title>长篇工坊 v1.2 · 本地写作台</title>
+<title>长篇工坊 v1.3 · 本地写作台</title>
 <!-- workshop:style -->
 </head>
 <body>
@@ -97,7 +97,8 @@
 
     <section id="ledger-panel" class="tool-panel" hidden>          <h2>定稿台账</h2><label for="notes">本章记录</label>
           <p class="hint">确认人物知情、事件和伏笔变更。<span id="ledger-review-hint">后续章节会引用这里的记录。</span></p>
-          <textarea id="notes" maxlength="16000"></textarea>
+          <textarea id="notes" maxlength="16000" aria-describedby="note-state"></textarea>
+          <p id="note-state" class="hint" hidden></p>
           <label id="override-option"><input id="override" type="checkbox"> <span id="override-label">明确接受审稿问题或按手工定稿导入</span></label>
           <div class="approval-actions">
             <button id="save-notes">保存记录</button>
@@ -155,7 +156,7 @@
         <div class="palette-preview" id="night-preview" data-color="forest"><span><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg>夜间预览</span><p>从这里开始写作。</p></div>
       </section>
       <footer class="settings-footer">
-        <p class="hint" id="build-version">v1.2</p>
+        <p class="hint" id="build-version">v1.3</p>
         <div class="actions">
           <a href="https://github.com/supersupergay/NovelWorkshop" target="_blank" rel="noopener noreferrer">项目 GitHub 主页</a>
           <a href="https://github.com/supersupergay/NovelWorkshop/releases" target="_blank" rel="noopener noreferrer">Releases</a>
@@ -245,6 +246,7 @@
   <div class="row"><h2 id="project-settings-title">项目管理</h2><button type="button" id="close-project-settings" aria-label="关闭项目管理窗口">关闭</button></div>
   <div>
       <label>当前项目<select id="project-select"></select></label>
+      <p id="project-conflict" role="alert" class="hint" hidden></p>
       <div class="actions" style="margin-top:10px">
         <button id="project-save" class="primary">保存项目到本地</button>
         <button id="project-open">从本地读取项目</button>

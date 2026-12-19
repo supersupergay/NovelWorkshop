@@ -260,7 +260,9 @@ def validate_project(value):
     try:
         if not isinstance(value, dict) or value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] != 1:
             raise ValueError("unsupported format")
-        if set(value) - {"format", "version", "name", "project_id", "rules", "style", "deleted_chapters", "chapters", "drafts", "workspace", "review_requirements", "review_ai_style", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
+        if "book_uid" in value and not re.fullmatch("[a-f0-9]{32}", value["book_uid"]):
+            raise ValueError("invalid book identity")
+        if set(value) - {"note_drafts", "book_uid", "format", "version", "name", "project_id", "rules", "style", "deleted_chapters", "chapters", "drafts", "workspace", "review_requirements", "review_ai_style", "commentary", "auto_review", "commentator_persona", "writer_chat", "chat_style"}:
             raise ValueError("unexpected fields")
         name = text(value["name"], 120).strip()
         if not name:
@@ -371,6 +373,13 @@ def validate_project(value):
                     if any(type(issue[key]) is not bool for key in ("draft_verified", "source_verified")):
                         raise ValueError("invalid verification")
             drafts[identifier] = draft
+        staged = value.get("note_drafts", {})
+        if not isinstance(staged, dict):
+            raise ValueError("invalid ledger drafts")
+        for version, notes in staged.items():
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", version) or int(version) not in drafts:
+                raise ValueError("unknown ledger version")
+            text(notes, 16000)
         for draft in drafts.values():
             if draft.get("parent") is not None:
                 parent = drafts[integer(draft["parent"])]
@@ -419,11 +428,20 @@ class ProjectStore:
         with path.open("xb"):
             pass
 
+    @staticmethod
+    def check_name(directory, name, allowed=()):
+        # Match Windows filename semantics also when testing on Linux.
+        candidates = {name.casefold() + suffix for suffix in (".noveldb", ".sqlite3", ".novelproj", ".json")}
+        for entry in directory.iterdir():
+            if entry.name.casefold() in candidates and entry not in allowed:
+                raise AppError("目标目录已有同名数据库或项目文件，请更换项目名称或保存目录。")
+
     def new_database(self, name, identifier):
         target = self.directory / (name + ".noveldb")
         try:
+            self.check_name(self.directory, name)
             self.reserve_database(target)
-        except FileExistsError:
+        except (FileExistsError, AppError):
             # A deleted book or a recovery copy may still own this filename.
             # Keep the new working file named after the book in a separate folder.
             target = self.directory / "项目副本" / identifier / target.name
@@ -465,6 +483,7 @@ class ProjectStore:
         else:
             try:
                 path = self.prepare_directory(directory) / (name + ".noveldb")
+                self.check_name(path.parent, name, (opened_snapshot[0],) if opened_snapshot else ())
                 self.reserve_database(path)
             except FileExistsError:
                 raise AppError("目标目录已经有同名数据库，请更换项目名称或保存目录。") from None
@@ -475,6 +494,8 @@ class ProjectStore:
             if content is not None:
                 with connection(path) as db:
                     db.execute("PRAGMA foreign_keys=ON")
+                    if opened_snapshot:
+                        db.execute("INSERT INTO settings VALUES ('import_digest',?)", (opened_snapshot[1],))
                     db.executemany("INSERT INTO chapters(number,title,goal,tags,refs,canon,pacing,position) VALUES (:number,:title,:goal,:tags,:refs,:canon,:pacing,:position)", ({"position":None, **c} for c in content["chapters"]))
                     for original in content["drafts"]:
                         draft = {"parent": None, "notes_saved": 0, **original}
@@ -492,6 +513,8 @@ class ProjectStore:
                         ("review_ai_style", json.dumps(content.get("review_ai_style", False))),
                         ("commentator_persona", content.get("commentator_persona", "")),
                         ("workspace", json.dumps(content.get("workspace"), ensure_ascii=False))])
+                    db.executemany("INSERT INTO settings VALUES (?,?)",
+                                   (("note_draft:" + version, notes) for version, notes in content.get("note_drafts", {}).items()))
                     deleted = content.get("deleted_chapters", {})
                     if deleted:
                         db.executemany("INSERT INTO deleted_chapters VALUES (?,?)", deleted.items())
@@ -573,6 +596,13 @@ class ProjectStore:
         digest = hashlib.sha256(raw).hexdigest()
         return source, content, digest
 
+    @staticmethod
+    def matches_book(path, content, digest):
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            ids = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('book_uid','import_digest')"))
+        return (bool(ids.get("book_uid")) and ids["book_uid"] == content.get("book_uid")
+                or bool(digest) and ids.get("import_digest") == digest)
+
     def manual_snapshot(self, identifier):
         with connection(self.catalog) as db:
             saved = db.execute("""SELECT path FROM saved_files WHERE project=? AND kind='manual'
@@ -591,7 +621,7 @@ class ProjectStore:
             raise AppError("请选择 .novelproj 或 .json 项目文件，或填写文件的完整路径。")
         source, content, digest = self.read_snapshot(source)
         with connection(self.catalog) as db:
-            opened = db.execute("""SELECT p.id,s.sha256 FROM opened_snapshots s JOIN projects p ON p.id=s.project
+            opened = db.execute("""SELECT p.id,s.sha256,s.save_back FROM opened_snapshots s JOIN projects p ON p.id=s.project
                                    WHERE s.path=? AND p.deleted=0""", (str(source),)).fetchone()
             saved = db.execute("""SELECT p.id FROM saved_files s JOIN projects p ON p.id=s.project
                                   WHERE s.path=? AND s.kind='manual' AND p.deleted=0""", (str(source),)).fetchone()
@@ -602,6 +632,8 @@ class ProjectStore:
             if not self.paths()[identifier].is_file():
                 raise AppError("找不到此项目的工作数据库，请检查原保存目录是否可用。")
             self.check_database(self.paths()[identifier])
+            if (saved or opened[2]) and "book_uid" in content and not self.matches_book(self.paths()[identifier], content, digest):
+                raise AppError("项目文件与本机工作库不匹配，请将快照复制到空目录后读取。")
             return identifier, True, False
 
         # Automatically named recovery files and legacy JSON stay available as recovery points.
@@ -617,6 +649,16 @@ class ProjectStore:
             if candidate:
                 if candidate.is_symlink() or not candidate.is_file():
                     raise AppError("同名工作数据库不是普通文件，请先检查源目录。")
+                try:
+                    self.check_database(candidate, full=True)
+                    matches = self.matches_book(candidate, content, digest)
+                except sqlite3.Error:
+                    raise AppError("无法读取同名工作数据库，请核对文件是否完好。") from None
+                if not matches:
+                    # Neither the source snapshot nor its namesake is a safe write target.
+                    copy_name = project_name[:112] + "_快照副本"
+                    identifier = self.create(copy_name, content, source.parent, opened_snapshot=(source, digest, False))
+                    return identifier, False, None
                 identifier, already_opened = self.use_working_database(project_name, candidate, opened_snapshot)
                 return identifier, already_opened, True
         identifier = self.create(project_name, content, source.parent, opened_snapshot=opened_snapshot)
@@ -641,6 +683,10 @@ class ProjectStore:
             target = destination / (name + ".noveldb")
             if target == source.parent.resolve() / source.name:
                 return
+            allowed = ()
+            if source.parent.resolve() == destination:
+                allowed = (source, destination / (name + ".novelproj"))
+            self.check_name(destination, name, allowed)
             with self.copy_database(source, target), connection(self.catalog) as catalog:
                 catalog.execute("UPDATE projects SET filename=? WHERE id=?", (str(target), identifier))
         except OSError:
@@ -674,6 +720,8 @@ class ProjectStore:
         # destination first; never overwrite files not owned by this project.
         source = self.paths()[identifier].absolute()
         target = source.with_name(name + ".noveldb")
+        if source.name == target.name and self.name(identifier) == name:
+            return
         moves = []
         completed = []
         try:
@@ -690,7 +738,7 @@ class ProjectStore:
                         if os.path.lexists(new) and new != old:
                             raise AppError("新名称对应的项目文件已存在，请换一个名称，避免覆盖。")
                         if os.path.lexists(old):
-                            self.check_opened_file(old, opened[1])
+                            self.check_opened_file(old, opened[1], source)
                             moves.append((old, new))
                             db.execute("UPDATE opened_snapshots SET path=? WHERE project=?", (str(new), identifier))
                         else:
@@ -710,6 +758,7 @@ class ProjectStore:
                         raise AppError("已有保存文件被替换，请先移走该文件再重命名。")
                     moves.append((old, new))
 
+                self.check_name(target.parent, name, (source, *(old for old, new in moves)))
                 if source != target:
                     stack.enter_context(self.copy_database(source, target))
                 elif source.name != target.name:
@@ -735,21 +784,24 @@ class ProjectStore:
         # Stored content keeps the original historical name until the next save;
         # import uses the snapshot's recorded name, never changes its text.
 
-    @staticmethod
-    def check_opened_file(path, digest):
+    def check_opened_file(self, path, digest, working):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_PROJECT_BYTES:
             raise AppError("源项目文件已被替换，请改用其他保存目录。")
         with path.open("rb") as stream:
-            if hashlib.sha256(stream.read(MAX_PROJECT_BYTES + 1)).hexdigest() != digest:
-                raise AppError("源项目文件已被外部修改，请改用其他保存目录。")
+            raw = stream.read(MAX_PROJECT_BYTES + 1)
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise AppError("源项目文件已被外部修改，请改用其他保存目录。")
+        content = json.loads(raw.decode("utf-8-sig"))
+        if "book_uid" in content and not self.matches_book(working, content, digest):
+            raise AppError("源项目文件与工作库不匹配，未覆盖原文件。")
 
-    @staticmethod
-    def owned(path, identifier):
+    def owned(self, path, identifier):
         try:
             if path.is_symlink() or path.stat().st_size > MAX_PROJECT_BYTES:
                 return False
             content = json.loads(path.read_text(encoding="utf-8"))
-            return content.get("format") == FORMAT and content.get("project_id") == identifier
+            return (content.get("format") == FORMAT and content.get("project_id") == identifier
+                    and ("book_uid" not in content or self.matches_book(self.paths()[identifier], content, None)))
         except (OSError, ValueError, AttributeError):
             return False
 
@@ -798,7 +850,7 @@ class ProjectStore:
                     stream.flush()
                     os.fsync(stream.fileno())
                 if opened and os.path.lexists(target):
-                    self.check_opened_file(target, opened[1])
+                    self.check_opened_file(target, opened[1], self.paths()[identifier])
                 os.replace(temporary, target)
                 if opened:
                     db.execute("UPDATE opened_snapshots SET sha256=? WHERE path=?", (snapshot_hash, str(target)))
