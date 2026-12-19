@@ -842,7 +842,7 @@ class ProjectStore:
                             digest.update(encoded)
                     if digest:
                         snapshot_hash = digest.hexdigest()
-                        if snapshot_hash == previous_hash:
+                        if automatic and snapshot_hash == previous_hash:
                             latest = db.execute("""SELECT path FROM saved_files WHERE project=? AND kind='auto'
                                                    ORDER BY created DESC, stamp DESC LIMIT 1""", (identifier,)).fetchone()
                             if latest and self.owned(Path(latest[0]), identifier):

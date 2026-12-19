@@ -3,7 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+import hashlib
 import json
+import sqlite3
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,6 +50,20 @@ class Workflows(unittest.TestCase):
 
     def card(self, number, title="章节", **extra):
         return self.act("card", number=number, title=title, goal="", tags="", refs="", **extra)["number"]
+
+    def test_missing_chapter_and_manual_snapshot_deduplication_guards(self):
+        with novel.database(self.app.paths["main"]) as db:
+            for selected in (None, [1]):
+                with self.assertRaisesRegex(novel.AppError, "章节已不存在"):
+                    novel.chapter_store.remove(db, 999, selected)
+            self.assertFalse(db.execute("SELECT * FROM deleted_chapters").fetchall())
+        project = open_test_snapshot(self.app, self.app.backup("main"))["project"]
+        store, content = self.app.projects, self.app.backup(project)
+        target, digest = store.save(project, content)
+        self.assertTrue(digest)
+        _, auto_digest = store.save(project, content, automatic=True)
+        self.assertIsNone(store.save(project, content, automatic=True, previous_hash=auto_digest)[0])
+        self.assertEqual(store.save(project, content, previous_hash=digest)[0], target)
 
     def test_untitled_first_draft_and_insertion_are_atomic(self):
         first = self.card(1, title="")
@@ -330,6 +346,97 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("private", str(error.exception))
         self.assertNotIn("/chat/completions", str(error.exception))
         self.assertEqual(request.call_args.args[1]["max_output_tokens"],1024)
+
+    def test_reviewer_retry_discards_partial_stream_without_losing_cancellation(self):
+        good = json.dumps(dict(logic="清楚", pacing="自然", notes="", issues=[]))
+        for complete in (True, False):
+            stream = providers.ModelStream("review-id")
+            profile = dict(provider="custom_chat", base="http://127.0.0.1:1234", model="test", key="", _stream=stream)
+            responses = iter([('{"logic":', "stop" if complete else None), (good, "stop")])
+            def upstream(url, payload, headers, timeout, **opts):
+                self.assertNotIn("stream", payload)
+                self.assertIs(opts["stream"], stream)
+                text, reason = next(responses)
+                data = event({"choices":[{"delta":{"content":text}, "finish_reason":reason}]})
+                return {"stream_text":providers.read_events(BytesIO(data), stream, "chat")}
+            with patch.object(providers, "request_json", side_effect=upstream) as request:
+                result = providers.call_model(profile, "reviewer", novel.REVIEWER, {}, novel.REVIEW_SCHEMA)
+                self.assertEqual(result["logic"], "清楚")
+                self.assertEqual(request.call_count, 2)
+            self.assertTrue(stream.events.empty())
+
+    def test_messages_extra_delta_and_responses_refusal(self):
+        def read(*items):
+            return providers.read_events(BytesIO(b"".join(map(event, items))), providers.ModelStream("id"))
+        text = {"type":"content_block_delta","delta":{"type":"text_delta","text":"正文"}}
+        stop = {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+        self.assertEqual(read(text, stop, {"type":"message_delta","delta":{"stop_reason":None}},
+                              {"type":"message_stop"}), "正文")
+        with self.assertRaises(novel.AppError):
+            read(text, stop, {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}, {"type":"message_stop"})
+        for refusal in ({"type":"response.refusal.done"}, {"type":"response.refusal.delta"}):
+            with self.assertRaisesRegex(novel.AppError, "拒绝"):
+                read({"type":"response.output_text.delta","delta":"片段"}, refusal,
+                     {"type":"response.completed","response":{"status":"completed"}})
+        with self.assertRaisesRegex(novel.AppError, "拒绝"):
+            read({"type":"response.output_text.delta","delta":"片段"},
+                 {"type":"response.completed","response":{"status":"completed","output":[
+                     {"type":"message", "content":[{"type":"refusal"}]}]}})
+
+    def test_http_save_limits_and_stream_error_framing(self):
+        self.card(1)
+        body = "文" * 80000
+        v = self.act("manual", number=1, body=body)["version"]
+        workspace = dict(active=1, version=v, number="1", title="章节", goal="", tags="", refs="",
+                         body=body, notes="", instruction="", rules="", style="", override=False,
+                         chat_composer={"epoch":0, "text":"讨论", "refs":[
+                             dict(kind="selection", chapter=1, version=v, start=i, text=body[i:i+70000]) for i in (0,1)]})
+        with serving(novel.handler(self.app, "test")) as origin:
+            def post(name, value, accept="application/json", **headers):
+                request = urllib.request.Request(f"{origin}/test/action/{name}",
+                    json.dumps(value, ensure_ascii=False).encode(), headers={
+                        "Content-Type":"application/json", "Origin":origin, "Accept":accept, **headers})
+                return urllib.request.urlopen(request, timeout=5)
+            for name in ("save-project", "autosave"):
+                with post(name, {"workspace":workspace}) as response:
+                    saved = json.load(response)
+                restored = json.loads(Path(saved["path"]).read_text(encoding="utf-8"))["workspace"]
+                self.assertEqual(restored["chat_composer"], workspace["chat_composer"])
+                self.assertEqual(restored["body"], body)
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    post(name, {}, **{"Content-Length":str(novel.MAX_ACTION_BYTES + 1)})
+                self.assertEqual(error.exception.code, 413)
+                error.exception.close()
+            for exc, hint in [(sqlite3.OperationalError("private"), "数据库"), (RuntimeError("private"), "意外")]:
+                with patch.object(self.app, "run_review", side_effect=exc):
+                    with post("review", dict(number=1, version=v, stream_id="test-case"), "text/event-stream") as response:
+                        self.assertEqual(response.status, 200)
+                        frames = response.read().decode().strip().split("\n\n")
+                    self.assertEqual(len(frames), 2)
+                    self.assertTrue(all(frame.startswith("data: ") for frame in frames))
+                    self.assertIn(hint, json.loads(frames[-1][6:])["error"])
+                    self.assertNotIn("private", frames[-1])
+                    self.assertFalse(self.app.streams)
+
+    def test_compact_selection_roundtrip_and_changed_text_rejected(self):
+        self.card(1)
+        text = "🌙纸上\r\n有字"
+        body = "他" + text
+        v = self.act("manual", number=1, body=body)["version"]
+        ref = dict(kind="selection", chapter=1, version=v, start=1, length=len(text),
+                   sha256=hashlib.sha256(text.encode()).hexdigest())
+        workspace = dict(active=1, version=v, number="1", title="章节", goal="", tags="", refs="",
+                         body=body, notes="", instruction="", rules="", style="", override=False)
+        for name in ("save-project", "autosave"):
+            workspace["chat_composer"] = dict(epoch=0, text="保留", refs=[ref.copy()])
+            path = Path(self.act(name, workspace=workspace)["path"])
+            saved = json.loads(path.read_text(encoding="utf-8"))["workspace"]["chat_composer"]["refs"][0]
+            self.assertEqual(saved, dict(kind="selection", chapter=1, version=v, start=1, text=text))
+            workspace["chat_composer"]["refs"] = [dict(ref, start=0)]
+            with self.assertRaisesRegex(novel.AppError, "不匹配"):
+                self.act(name, workspace=workspace)
+        preview = self.act("chat-preview", epoch=0, question="讨论", refs=[ref.copy()])
+        self.assertEqual(preview["payload"]["references"][0]["text"], text)
 
     def test_stream_finishes_for_each_protocol_and_rejects_incomplete(self):
         examples = [

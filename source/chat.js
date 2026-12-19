@@ -29,6 +29,11 @@ function addReferences(refs) {
     status("每轮最多引用 64 项资料，请减少选段或移除部分引用。", true);
     return;
   }
+  const inline = [...pendingRefs, ...additions].filter(ref => ref.kind !== "selection");
+  if (new Blob([JSON.stringify(inline)]).size > 1024 * 1024) {
+    status("待发送的引用资料超过 1 MiB，请先移除部分引用。", true);
+    return;
+  }
   pendingRefs.push(...additions);
   paintPending();
   switchPanel("chat");

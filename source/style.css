@@ -360,6 +360,11 @@ details[open]>.section-summary .icon:last-child,details[open]>.profile-summary>.
 .comment-checklist{display:grid;margin:0 auto 16px;max-width:820px;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .comment-checklist:empty{display:none}
 #comment-range{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:820px;margin:0 auto 16px;font-size:14px}
+#comment-budget{max-width:820px;margin:0 auto 14px}
+#comment-history-label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#comment-history{width:auto}
+#reply-budget{margin:0 0 6px}
+#comment-budget[data-over="true"],#reply-budget[data-over="true"],#project-save-error{color:var(--warn)}
 #comment-start{overflow-wrap:anywhere}
 #comment-end{width:auto;max-width:100%;min-width:0;text-overflow:ellipsis}
 #comment-end option:disabled{color:var(--faint)}

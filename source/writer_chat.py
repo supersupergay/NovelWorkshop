@@ -73,6 +73,35 @@ def draft_body(db, number, version):
     return row[0]
 
 
+def restore_pending_selections(drafts, refs):
+    if not isinstance(refs, list) or len(refs) > 64:
+        raise AppError("待发送引用格式错误或超过 64 项。")
+    compact = [ref for ref in refs if isinstance(ref, dict) and ref.get("kind") == "selection" and "sha256" in ref]
+    if not compact:
+        return
+    versions = {row["id"]: row for row in drafts}
+    for ref in compact:
+        row = versions.get(positive(ref.get("version")))
+        if not row or row["chapter"] != ref.get("chapter"):
+            raise AppError("找不到引用的章节或稿件版本。")
+        restore_selection(row["body"], ref)
+
+
+def restore_selection(body, ref):
+    """Expand compact wire references before the usual validation and storage."""
+    if "sha256" not in ref:
+        return
+    start, size = ref.get("start"), ref.get("length")
+    if (type(start) is not int or start < 0 or type(size) is not int or not 0 < size <= 80000
+            or "text" in ref or start + size > len(body)):
+        raise AppError("选段范围无效，请重新引用。")
+    text = body[start:start + size]
+    if hashlib.sha256(text.encode()).hexdigest() != ref["sha256"]:
+        raise AppError("选段与底稿不匹配，请重新引用。")
+    del ref["length"], ref["sha256"]
+    ref["text"] = text
+
+
 def check_selection(body, ref):
     start, excerpt = ref.get("start"), ref.get("text")
     if (type(start) is not int or start < 0 or not isinstance(excerpt, str) or
@@ -116,6 +145,7 @@ def pin(db, chat, ref):
     if kind == "draft":
         return result
     if kind == "selection":
+        restore_selection(body, ref)
         check_selection(body, ref)
         return {**result, "label": result["label"] + " · 选段", "start": ref["start"], "text": ref["text"]}
     if kind == "issue":
@@ -198,6 +228,11 @@ def chapter_mentions(text):
     return numbers
 
 
+def mentioned_ids(ordering, text):
+    numbers = chapter_mentions(text)
+    return {identifier for identifier, position in ordering.items() if position in numbers}
+
+
 def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting):
     """Explicit sources are indivisible. Spend the remainder on relevant history."""
     ordering = positions(db)
@@ -208,15 +243,20 @@ def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting)
         raise AppError(f"预计输入 {used} 字符，超过创作助手输入额度 {limit}。请缩小引用范围或调整模型输入额度。")
     words = terms(query)
     mentioned = chapter_mentions(query)
+    targets = {identifier for identifier, position in ordering.items() if position in mentioned}
     ranked = []
     turns = chat["turns"]
     for idx, turn in enumerate(turns, 1):
         overlap = len(words & terms(turn["summary"] + turn["question"]))
         same = chapter is not None and turn["chapter"] == chapter
         recent = chatting and idx > len(turns) - 4
-        named = ordering.get(turn["chapter"]) in mentioned
-        if named or same or recent or overlap:
-            ranked.append(((named, recent, same, overlap, idx), idx, turn))
+        explicit = any(ref.get("chapter") in targets for ref in turn["refs"])
+        named = turn["chapter"] in targets or not targets.isdisjoint(turn.get("mentioned_ids", []))
+        # Old snapshots have only display numbers, which may have been reassigned.
+        legacy = bool(mentioned and "mentioned_ids" not in turn and
+                      mentioned.intersection(chapter_mentions(turn["question"] + " " + turn["summary"])))
+        if explicit or named or same or recent or overlap or legacy:
+            ranked.append(((explicit, named, recent, same, legacy, overlap, idx), idx, turn))
     chosen = []
     for _, idx, turn in sorted(ranked, reverse=True):
         meta = {"turn": idx, "chapter": ordering.get(turn["chapter"])}
@@ -264,9 +304,13 @@ def validate(chat, chapters, drafts):
     require(isinstance(chat, dict) and set(chat) == {"epoch", "turns"} and
             type(chat["epoch"]) is int and chat["epoch"] >= 0 and isinstance(chat["turns"], list))
     for idx, turn in enumerate(chat["turns"], 1):
-        require(isinstance(turn, dict) and set(turn) ==
+        require(isinstance(turn, dict) and set(turn) - {"mentioned_ids"} ==
                 {"chapter", "question", "reply", "refs", "summary", "plan", "result", "model"})
         require(turn["chapter"] is None or turn["chapter"] in chapters)
+        mentioned = turn.get("mentioned_ids", [])
+        require(isinstance(mentioned, list) and len(mentioned) <= len(chapters)
+                and all(type(n) is int and n in chapters for n in mentioned)
+                and len(set(mentioned)) == len(mentioned))
         for key, limit in (("question", 12000), ("reply", 80000), ("summary", 4000), ("model", 240)):
             require(string(turn[key], limit))
         require(isinstance(turn["refs"], list) and len(turn["refs"]) <= 64)

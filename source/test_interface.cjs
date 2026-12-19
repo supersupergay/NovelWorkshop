@@ -21,7 +21,7 @@ const document={addEventListener:(name,fn)=>docEvents.set(name,fn),documentEleme
 document.documentElement.style.setProperty = function(name,value){ this[name]=value; };
 let url='', modelServer=null, modelCalls=0, reviewCalls=0, reviewMode='retry', readerFail=false, allowConfirm=true, confirmations=[], routes=[], paints=0;
 const intervals=[];
-const ctx=vm.createContext({document,TextDecoder,localStorage:{getItem:()=>null,setItem:()=>{}},console,URL,URLSearchParams,Blob,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id;},clearInterval,requestAnimationFrame:fn=>setTimeout(()=>{paints++;fn();},0),getComputedStyle:()=>({}),confirm:message=>{confirmations.push(message);return allowConfirm;},window:{addEventListener:()=>{}},fetch:async(route,config={})=>{routes.push({route,body:elements.get("body").value,paints});return fetch(new URL(route,url),{...config,headers:{...config.headers,Origin:new URL(url).origin}});}});
+const ctx=vm.createContext({document,TextDecoder,TextEncoder,crypto:require('crypto').webcrypto,localStorage:{getItem:()=>null,setItem:()=>{}},console,URL,URLSearchParams,Blob,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id;},clearInterval,requestAnimationFrame:fn=>setTimeout(()=>{paints++;fn();},0),getComputedStyle:()=>({}),confirm:message=>{confirmations.push(message);return allowConfirm;},window:{addEventListener:()=>{}},fetch:async(route,config={})=>{routes.push({route,body:elements.get("body").value,paints});return fetch(new URL(route,url),{...config,headers:{...config.headers,Origin:new URL(url).origin}});}});
 function run(code){return vm.runInContext(code,ctx);}
 async function wait(){for(let i=0;i<300;i++){if(!run('busy'))return;await new Promise(r=>setTimeout(r,10));}throw Error('UI operation timed out');}
 async function click(id){const e=elements.get(id);assert(!e.disabled,id+' disabled');await e.onclick();await wait();assert.notEqual(elements.get('status').dataset.tone,'error',elements.get('status').textContent);}
@@ -268,6 +268,8 @@ async function setAiFeatures(writing,review,comment){
  assert(!run('draft.approved'));
  elements.get('override').checked=true;await elements.get('override').onchange();await click('approve');
  assert(run('draft.approved && !draft.current_review'));
+ assert(!run('state.chapters.find(c=>c.number===active).stale'));
+ assert.equal(elements.get('review-state').textContent,'旧审稿设置');
  assert(elements.get('override').checked);
  await click('approve');
  assert(elements.get('override').checked);
@@ -276,9 +278,17 @@ async function setAiFeatures(writing,review,comment){
  await elements.get('review-ai-style').onchange();
  assert(elements.get('override').checked);
  await configure('commentator','reader');assert(!elements.get('comment').disabled);assert.equal(modelCalls,0);
+ assert.equal(elements.get('commentator-limit').value,'52000');
+ assert(elements.get('comment-budget').textContent.includes('52000'));
+ elements.get('commentator-persona').value='🌙\n"甲"';
+ elements.get('commentator-persona').oninput();
+ assert(elements.get('comment-budget').textContent.includes(String(run('state.comment_sizes[1]')+8)));
  elements.get('commentator-persona').value='一位直率的老编辑';
  await click('comment');assert(elements.get('commentary-body').textContent.includes('读完后'));assert(!elements.get('letter-date').hidden);assert.equal(modelCalls,1);assert.equal(elements.get('commentary-reply-area').hidden,false);
  elements.get('comment-reply').value='请解释你的建议';await click('send-comment-reply');assert.equal(run('state.commentary.messages.length'),2);assert.equal(elements.get('commentary-discussion').children.length,2);assert.equal(elements.get('comment-reply').value,'');
+ assert(!elements.get('comment-history-label').hidden);
+ elements.get('comment-history').value='0';elements.get('comment-history').onchange();
+ assert(elements.get('reply-budget').textContent.includes('略过前 1 轮'));
  readerFail=true;elements.get('comment-reply').value='失败时不要丢掉这条输入';await elements.get('send-comment-reply').onclick();await wait();assert.equal(elements.get('status').dataset.tone,'error');assert.equal(elements.get('comment-reply').value,'失败时不要丢掉这条输入');assert.equal(run('state.commentary.messages.length'),2);readerFail=false;
  const deleteCount=()=>routes.filter(r=>r.route.startsWith('action/delete-comment?')).length;
  const beforeDelete=deleteCount();allowConfirm=false;elements.get('delete-comment').onclick();assert.equal(deleteCount(),beforeDelete);assert(run('state.commentary'));assert(confirmations.at(-1).includes('确定删除'));
@@ -392,5 +402,34 @@ async function setAiFeatures(writing,review,comment){
  await click('project-open');assert(!elements.get('project-settings').open);
  assert.equal(run('state.project_name'),'异地项目');
  assert(fs.existsSync(path.join(root,'异地项目.noveldb')));
+ // A failed snapshot must report the committed draft and retry without another version.
+ const liveFetch=ctx.fetch;
+ ctx.fetch=async(route,config)=> {
+   if(route.startsWith('action/save-project?'))throw Error('模拟磁盘写入失败');
+   return liveFetch(route,config);
+ };
+ elements.get('body').value='长文'.repeat(40000);
+ await run('queueProjectSave(true)');
+ const savedVersion=run('draft.id');
+ assert(elements.get('save-status').textContent.includes('新版本 #'+savedVersion));
+ assert(elements.get('save-status').textContent.includes('项目文件保存失败'));
+ assert(!elements.get('project-save-error').hidden);
+ let posted;
+ ctx.fetch=async(route,config)=> {
+   if(route.startsWith('action/save-project?'))posted=JSON.parse(config.body);
+   return liveFetch(route,config);
+ };
+ run('pendingRefs=[0,1].map(start=>({kind:"selection",chapter:active,version:draft.id,start,text:draft.body.slice(start,start+70000)}))');
+ await run('queueProjectSave(true)');
+ assert(elements.get('project-save-error').hidden);
+ assert.equal(run('draft.id'),savedVersion);
+ assert.equal(run('state.versions.length'),1);
+ assert.equal(posted.workspace.chat_composer.refs[0].length,70000);
+ assert(!('text' in posted.workspace.chat_composer.refs[0]));
+ assert.equal(run('pendingRefs[0].text.length'),70000);
+ const snapshot=JSON.parse(fs.readFileSync(importedSource,'utf8'));
+ assert.equal(snapshot.workspace.chat_composer.refs[1].text,run('draft.body.slice(1,70001)'));
+ assert.equal(snapshot.drafts.length,1);
+ ctx.fetch=liveFetch;
  console.log('PASS: actual UI event script + live HTTP server: initial collapse, field order, new-project dialog, pacing and requirements, generation/revision/review/finalization, directory relocation, direct project save, optional commentator configuration, manual commentary, final-only payload, gating and stale display; body-before-review ordering, auto toggle and manual review, retry/failure preservation, quote selection, persona, reply success/failure and confirmed/cancelled deletion.');
 })().catch(e=>{console.error(e);process.exitCode=1;}) .finally(async()=>{for(const id of intervals)clearInterval(id);if(modelServer)modelServer.close();if(proc.exitCode===null && proc.signalCode===null){const stopped=new Promise(done=>proc.once('exit',done));proc.kill();await stopped;}fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});

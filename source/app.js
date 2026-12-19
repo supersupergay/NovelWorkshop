@@ -67,6 +67,8 @@ function updateButtons() {
   $("comment").disabled = busy || !comment || !state.can_comment || !applied.commentator?.configured;
   $("comment-range").hidden = !comment || !state.can_comment || state.chapters.length < 2 || !applied.commentator?.configured;
   $("comment-end").disabled = busy;
+  $("comment-history").disabled = busy;
+  paintCommentBudget();
   for (const entry of $("chapters").querySelectorAll("button")) entry.disabled = busy;
   for (const input of document.querySelectorAll("textarea,input,#profiles select,#profiles button")) input.disabled = busy;
   $("review-ai-style").disabled = $("override").disabled = busy || !project;
@@ -138,10 +140,31 @@ async function openEditorSession(target, opening, resume) {
   })();
   return session;
 }
+const maxActionBytes = 2 * 1024 * 1024;
+async function actionBody(data) {
+  // Only the wire copy is compact. Stored snapshots and preview tokens use the verified text.
+  const composer = data.workspace?.chat_composer;
+  const refs = composer?.refs ?? data.refs;
+  if (Array.isArray(refs) && globalThis.crypto?.subtle && refs.some(r => r.kind === "selection")) {
+    const compact = await Promise.all(refs.map(async ref => {
+      if (ref.kind !== "selection") return ref;
+      const {text, ...rest} = ref;
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+      return {...rest, length:Array.from(text).length, sha256};
+    }));
+    data = composer ? {...data, workspace:{...data.workspace, chat_composer:{...composer, refs:compact}}}
+                    : {...data, refs:compact};
+  }
+  const body = JSON.stringify(data);
+  if (new Blob([body]).size > maxActionBytes)
+    throw Error("请求超过 2 MiB，请减少待发送引用或缩短输入后重试。");
+  return body;
+}
 async function request(path, data, params = {}) {
   const query = new URLSearchParams({project, ...params});
   const config = data === undefined ? {} :
-    {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)};
+    {method:"POST", headers:{"Content-Type":"application/json"}, body:await actionBody(data)};
   config.headers = {...config.headers, "X-Editor":editorID};
   const response = await fetch(path + "?" + query, config);
   const result = await response.json();
@@ -207,7 +230,7 @@ async function action(name, data) {
     if (model.test) return await request("action/" + name, payload, {project:owner.project});
     const response = await fetch("action/" + name + "?" + new URLSearchParams({project:owner.project}), {
       method:"POST", headers:{"Content-Type":"application/json", "X-Editor":editorID, Accept:"text/event-stream"},
-      body:JSON.stringify({...payload, stream_id:id, preview})
+      body:await actionBody({...payload, stream_id:id, preview})
     });
     if (!response.ok) throw Error((await response.json()).error || "生成失败。");
     const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -220,7 +243,13 @@ async function action(name, data) {
         buffer += decoder.decode(value,{stream:true});
         let boundary;
         while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-          const event = JSON.parse(buffer.slice(6,boundary));
+          let event;
+          try {
+            if (!buffer.startsWith("data: ")) throw Error();
+            event = JSON.parse(buffer.slice(6,boundary));
+          } catch {
+            throw Error("生成响应格式异常，请检查稿件状态后重试。");
+          }
           buffer = buffer.slice(boundary+2);
           if (event.started) {
             model.started = true;
@@ -370,7 +399,10 @@ async function readEditor(number, version, target, start=false, page=null, resto
   // Commit the project and its editor together, only after both reads succeed.
   if (target !== project || number !== active || next.draft?.id !== draft?.id || start) clearBodySelection();
   state = next;
-  if (target !== project) chapterAction = null;
+  if (target !== project) {
+    chapterAction = null;
+    $("comment-history").value = "all";
+  }
   project = target;
   if (start) {
     paintFonts(state.fonts);
@@ -421,6 +453,7 @@ function ledgerNotes() {
   return aiFeatures().review ? draft?.report?.notes ?? "" : "";
 }
 function paint() {
+  paintSaveFailure();
   $("build-version").textContent = state.build_version;
   $("project-tag").textContent = state.project_name || "无项目";
   $("project-select").replaceChildren();
@@ -517,7 +550,8 @@ function paintReview() {
   const key = JSON.stringify([project, draft?.id, report?.issues]);
   if (reviewChoices.key !== key) reviewChoices = {key, cards:new Map()};
   $("issues").replaceChildren();
-  $("review-state").textContent = !report ? "未审" : !draft.current_review ? "审稿已过期" :
+  const changes = draft?.review_changes || {};
+  $("review-state").textContent = !report ? "未审" : changes.evidence ? "审稿已过期" : changes.preferences ? "旧审稿设置" :
     report.issues.length ? report.issues.length + " 个问题" : "未报告问题";
   $("review-state").className = "badge" + (report && (!draft.current_review || report.issues.length) ? " warn" : "");
   if (!report) {
@@ -529,7 +563,9 @@ function paintReview() {
   if (report.skipped_refs?.length) $("issues").append(el("p", "本次未核对第 " + report.skipped_refs.join("、") + " 章，审稿时没有可用的引用稿件。", "hint"));
   if (report.draft_characters) $("issues").append(el("p", "本次审查正文：" + report.draft_characters + " 字符", "hint"));
   if (report.model) $("issues").append(el("p", "审稿模型 " + report.model, "hint"));
-  if (!draft.current_review) $("issues").append(el("p", "审稿依据已变化。可重新审稿，或在台账中勾选人工接受后定稿。", "hint"));
+  if (changes.preferences) $("issues").append(el("p", "此报告按旧设置生成，已变更的项目包括" + changes.preferences.join("、") + "。", "hint"));
+  if (changes.evidence) $("issues").append(el("p", "正文或审稿依据已变化，建议重新审稿。", "hint"));
+  if (!draft.current_review && !draft.approved) $("issues").append(el("p", "定稿前可重新审稿，或在台账中勾选人工接受。", "hint"));
   if (!report.issues.length) $("issues").append(el("p", "本次审稿未报告问题。可继续人工复读正文。", "hint"));
   for (const [key, title] of [["logic","章内逻辑"],["ai_style","疑似 AI 痕迹"],["pacing","行文节奏"]]) {
     if (report[key]) { const section = el("section", undefined, "issue"); section.append(el("h3", title), el("p", report[key])); $("issues").append(section); }
@@ -652,6 +688,39 @@ function paintCommentRange() {
   }
   select.value = end;
 }
+function commentHistoryRounds() {
+  const selected = $("comment-history").value;
+  return selected && selected !== "all" ? Number(selected) : (state.commentary?.messages?.length ?? 0) / 2;
+}
+function paintCommentBudget() {
+  const profile = applied.commentator;
+  const visible = Boolean(state.can_comment && profile?.configured && aiFeatures().comment);
+  $("comment-budget").hidden = !visible;
+  $("reply-budget").hidden = !visible || state.commentary_stale;
+  if (!visible) return;
+  const limit = profile.input_limit ?? 52000;
+  // Backend sizes include JSON punctuation and empty input strings.
+  const textSize = value => Array.from(JSON.stringify(value.trim())).length - 2;
+  function show(id, size, extra) {
+    $(id).dataset.over = String(size > limit);
+    $(id).textContent = "预计输入 " + size + " / " + limit + " 字符" + (size > limit ? "，超出额度" : "") + extra;
+  }
+  show("comment-budget", state.comment_sizes[$("comment-end").value] + textSize($("commentator-persona").value),
+    "。字符数与模型 token 数不同。");
+  const comment = state.commentary;
+  if (!comment || state.commentary_stale) return;
+  const total = state.reply_costs.length - 1;
+  const count = Math.min(total, commentHistoryRounds());
+  const size = state.comment_sizes[comment.end_chapter ?? state.commentary_end] + state.reply_costs[count] +
+    textSize($("comment-reply").value);
+  const skipped = total - count;
+  show("reply-budget", size, skipped ? "。本次略过前 " + skipped + " 轮，记录仍保留。" : "。");
+}
+$("comment-end").onchange = paintCommentBudget;
+$("comment-history").onchange = paintCommentBudget;
+$("comment-reply").oninput = paintCommentBudget;
+$("commentator-persona").oninput = paintCommentBudget;
+
 function paintCommentChecklist() {
   const list = $("commentary-hint");
   const chapters = state.chapters || [];
@@ -698,6 +767,8 @@ function paintCommentary() {
   $("discussion-empty").hidden = Boolean(comment?.messages?.length);
   $("discussion-empty").textContent = comment ? "可就这封评论来信继续讨论。" : "收到来信后，可以在这里追问或回复。";
   $("commentary-reply-area").hidden = !comment;
+  $("comment-history-label").hidden = !comment?.messages?.length;
+  if (!comment?.messages?.length) $("comment-history").value = "all";
   $("commentary-discussion").replaceChildren();
   for (const message of comment?.messages || []) {
     const turn = el("div", undefined, "discussion-turn " + message.role);
@@ -720,7 +791,7 @@ async function writeThenReview(name, data) {
   await stageNotes();
   const result = await action(name, data);
   if (result.unchanged) {
-    status("创作助手保留了全部选段原文，未创建新版本。");
+    status("创作助手保留了全部选段原文，未创建新版本。整段删除请手动操作。");
     return;
   }
   await load(data.number, result.version);
@@ -1218,7 +1289,7 @@ function captureWorkspace() {
     value[key] = $(key).value;
   value.next_plan = nextPlan();
   if (active === null && insertingChapter) value.insert_chapter = true;
-  if ($("chat-input").value || pendingRefs.length) value.chat_composer = {epoch: conversation().epoch, text:$("chat-input").value, refs:pendingRefs};
+  if ($("chat-input").value || pendingRefs.length) value.chat_composer = {epoch: conversation().epoch, text:$("chat-input").value, refs:[...pendingRefs]};
   value.commentator_persona = $("commentator-persona").value;
   value.comment_reply = $("comment-reply").value;
   return value;
@@ -1327,6 +1398,7 @@ $("comment").onclick = () => {
     const result = await action("comment", {end_chapter:Number($("comment-end").value)});
     state.commentary = result.commentary;
     state.commentary_token = result.commentary_token;
+    state.reply_costs = result.reply_costs;
     state.commentary_stale = false;
     $("comment-reply").value = "";
     paintCommentary();
@@ -1337,9 +1409,10 @@ $("send-comment-reply").onclick = () => modelTask("评论者正在回复…", as
   requireAppliedProfiles(["commentator"]);
   const reply = $("comment-reply").value.trim();
   if (!reply) throw Error("请填写回复内容。");
-  const result = await action("comment-reply", {reply, commentary_token:state.commentary_token});
+  const result = await action("comment-reply", {reply, history_rounds:commentHistoryRounds(), commentary_token:state.commentary_token});
   state.commentary = result.commentary;
   state.commentary_token = result.commentary_token;
+  state.reply_costs = result.reply_costs;
   $("comment-reply").value = "";
   paintCommentary();
   status("评论者已回复，对话已保存。");
@@ -1367,6 +1440,12 @@ $("project-delete").onclick = () => {
     status("项目已删除。本机仍保留恢复用的数据副本。");
   });
 };
+const projectSaveFailures = new Map();
+function paintSaveFailure() {
+  const notice = $("project-save-error");
+  notice.textContent = projectSaveFailures.get(project) || "";
+  notice.hidden = !notice.textContent;
+}
 let saveMessageTimer;
 const projectSaves = [];
 function saveMessage(message, error = false) {
@@ -1401,29 +1480,36 @@ async function drainProjectSaves() {
   try {
     while (projectSaves.length) {
       const {shortcut, owner} = projectSaves.shift();
+      let versionMessage = "", versionError = false;
       try {
         if (!project) throw Error("请先选择项目。");
         if (owner && owner !== project) throw Error("项目已切换，请在原项目中重新保存。");
         if (!shortcut && $("save-directory").value.trim() !== state.save_directory)
           throw Error("请先应用修改后的保存目录。");
         await stageNotes();
-        let versionMessage = "", versionError = false;
         if (shortcut && area.value.trim() && (active === null || (draftChanged() && !cardChanged()))) {
           try {
             await saveManuscript();
-            versionMessage = "正文已保存为新版本，";
+            versionMessage = "正文已保存为新版本 #" + draft.id + "。";
           } catch (error) {
             // Incomplete card fields can still be recovered from a project snapshot.
-            versionMessage = "未能保存正文版本：" + error.message;
+            versionMessage = "正文版本保存失败。" + error.message + " ";
             versionError = true;
           }
         }
         const workspace = captureWorkspace();
         const result = await action("save-project", {workspace});
         state.workspace = workspace;
+        projectSaveFailures.delete(project);
+        paintSaveFailure();
         saveMessage(versionMessage + "项目已保存：" + result.path + (result.notice || ""), versionError);
       } catch (error) {
-        saveMessage("保存失败：" + error.message, true);
+        const message = versionMessage + "项目文件保存失败。" + error.message;
+        if (project && (!owner || owner === project)) {
+          projectSaveFailures.set(project, message);
+          paintSaveFailure();
+        }
+        saveMessage(message, true);
       }
     }
   } finally {
@@ -1476,18 +1562,17 @@ $("import-project-path").onkeydown = event => {
     $("project-open").click();
   }
 };
-function updateReviewStatus(staleVersions) {
-  const stale = new Set(staleVersions);
+function updateReviewStatus(changes) {
   let changed = false;
   for (const chapter of state.chapters) {
-    const next = stale.has(chapter.canon);
+    const next = Boolean(changes[chapter.canon]?.evidence);
     if (next !== chapter.stale) changed = true;
     chapter.stale = next;
   }
   if (changed) paintChapterList();
-  const current = draft?.report && !stale.has(draft.id);
-  if (draft?.report && draft.current_review !== current) {
-    draft.current_review = current;
+  if (draft?.report) {
+    draft.review_changes = changes[draft.id] || {};
+    draft.current_review = !changes[draft.id];
     paintReview();
   }
 }
@@ -1495,7 +1580,7 @@ async function saveSetting(name, field, value) {
   const result = await action(name, {[field]:value, version:draft?.id ?? null});
   state[field] = result[field];
   if (state.workspace && field in state.workspace) state.workspace[field] = result[field];
-  updateReviewStatus(result.stale_versions);
+  updateReviewStatus(result.review_changes);
   return result[field];
 }
 $("review-ai-style").onchange = () => task(null, async () => {
@@ -1598,7 +1683,7 @@ $("save-notes").onclick = () => task(null, async () => {
   draft.note_draft = null;
   draft.notes_saved = 1;
   if (state.workspace?.version === draft.id) state.workspace.notes = result.notes;
-  updateReviewStatus(result.stale_versions);
+  updateReviewStatus(result.review_changes);
   status("已保存稿件 #" + draft.id + " 的台账记录。");
 });
 $("unapprove").onclick = () => task(null, async () => {
