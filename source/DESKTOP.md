@@ -1,11 +1,11 @@
-# 长篇工坊 v1.2 · Windows x64
+# 长篇工坊 v1.3 · Windows x64
 
 桌面版在独立窗口中运行，使用系统的 WebView2。启动时无需打开浏览器或保留命令行窗口。
 
 ## 使用
 
 1. 退出正在运行的旧版长篇工坊，完整解压发布包。
-2. 双击 `NovelWorkshop_v1.2.exe`。程序使用系统已有的 Microsoft Edge WebView2 Runtime，内含 Python、SQLite 和窗口加载器。无需单独安装 Python。缺少运行时时，请安装[微软 Evergreen 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)，然后重新启动软件。
+2. 双击 `NovelWorkshop_v1.3.exe`。程序使用系统已有的 Microsoft Edge WebView2 Runtime，内含 Python、SQLite 和窗口加载器。无需单独安装 Python。缺少运行时时，请安装[微软 Evergreen 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)，然后重新启动软件。
 3. 在写作台直接编辑。退出前保存正文版本和项目。点击窗口右上角的关闭按钮时，若有未保存的编辑或任务在进行，选择「否」可返回工作台。
 4. 导出文件可在 WebView2 下载列表或 Windows 下载目录中查看。项目快照写入项目自己的保存目录。主动点击「设置」底部的 GitHub 链接会通过系统默认浏览器打开外部网站。
 
@@ -24,7 +24,7 @@
 
 ## 退出后继续写作
 
-首次使用 v1.2 时，打开想继续写的项目，调整好窗口后正常关闭。下次启动会恢复项目、章节、窗口大小和位置。最大化后退出仍会最大化，最小化时退出会按最小化前的状态打开。断开外接显示器后，窗口会移回可见区域。
+首次使用 v1.3 时，打开想继续写的项目，调整好窗口后正常关闭。下次启动会恢复项目、章节、窗口大小和位置。最大化后退出仍会最大化，最小化时退出会按最小化前的状态打开。断开外接显示器后，窗口会移回可见区域。
 
 如果上次正在查看历史稿，程序会尝试重新打开该稿。历史稿已清理时显示最新稿。导入项目时，包含未提交编辑的工作区快照优先恢复。项目数据库暂时缺失时，程序会提示并尝试打开其他可用项目。重新接入原存储设备并重启后，可在项目列表中重新选择。
 
@@ -32,7 +32,7 @@
 
 ## 保存与恢复
 
-从旧版升级前，请先在旧版保存项目并将快照复制到独立目录。旧版可能无法读取包含新版台账记录或评论阅读范围的快照。
+从旧版升级前，请先在旧版保存项目并将快照复制到独立目录。旧版可能无法读取含有项目标识和暂存台账的新版快照。
 
 - 「保存项目到本地」会保存编辑框内容。重新打开时，若有未提交的章节修改，优先恢复该稿。没有章节修改时优先回到上次关闭的位置。刷新只记住当前页面的位置，刷新前仍需保存正文。
 - 首次打开快照时，若旁边有同名工作库，程序会核对项目标识。匹配时沿用工作库中的进度。无法确认归属时，会尝试单独创建带「_快照副本」后缀的项目，保留两个原文件。如果副本名称已占用，可将快照复制到空目录并换名后再打开。
@@ -57,10 +57,10 @@
 将 Zig 加入 PATH，或在构建命令结尾使用 `--zig` 指定编译器路径。以下命令中 python 应指向 CPython 3.13.5。
 
 ```text
-python source/build_desktop.py embed.zip pyinstaller.whl web.nupkg build/NovelWorkshop_v1.2.exe
-python source/verify_release.py build/NovelWorkshop_v1.2.exe
+python source/build_desktop.py embed.zip pyinstaller.whl web.nupkg build/NovelWorkshop_v1.3.exe
+python source/verify_release.py build/NovelWorkshop_v1.3.exe
 # 在安装了 WebView2 的 Windows 上检查启动和窗口恢复
-python source/desktop_smoke.py build/NovelWorkshop_v1.2.exe
+python source/desktop_smoke.py build/NovelWorkshop_v1.3.exe
 python -m unittest discover -s source -p "test_*.py"
 node source/test_interface.cjs
 ```
