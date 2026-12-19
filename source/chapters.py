@@ -107,10 +107,13 @@ def without_ref(refs, number):
 
 
 def remove(db, chapter, selected=None, confirmed_final=False):
+    row = db.execute("SELECT COALESCE(position,number),canon FROM chapters WHERE number=?", (chapter,)).fetchone()
+    if not row:
+        raise AppError("章节已不存在，请刷新后重试。")
+    position, canon = row
     if selected is None:
         if db.execute("SELECT 1 FROM drafts WHERE chapter=?", (chapter,)).fetchone():
             raise AppError("此章仍有稿件，无法删除。")
-        position = positions(db)[chapter]
         db.execute("INSERT INTO deleted_chapters VALUES (?,?)", (chapter, position))
         for number, refs in db.execute("SELECT number,refs FROM chapters WHERE refs != ''").fetchall():
             remaining = without_ref(refs, chapter)
@@ -130,7 +133,6 @@ def remove(db, chapter, selected=None, confirmed_final=False):
     if not isinstance(selected, list) or not selected or any(type(v) is not int for v in selected):
         raise AppError("请勾选要清理的稿件。")
     selected = sorted(set(selected))
-    canon = db.execute("SELECT canon FROM chapters WHERE number=?", (chapter,)).fetchone()[0]
     includes_final = False
     for identifier in selected:
         row = db.execute("SELECT approved FROM drafts WHERE chapter=? AND id=?", (chapter, identifier)).fetchone()

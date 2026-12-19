@@ -79,7 +79,7 @@
       <div class="revision-form" id="revision-form">          <label for="instruction">改稿指令</label>
           <textarea id="instruction" maxlength="10000" placeholder="采用希望创作助手处理的意见，也可直接补充要求。"></textarea>
           <div class="revision-options"><label><input id="revision-use-chat" type="checkbox" checked> 本次参考聊天</label><button id="revision-preview" class="quiet">查看改稿参考</button></div>
-          <div class="actions"><button id="revise" class="primary">整章改稿</button><button id="revise-selection" title="按住 Ctrl 选中多处，创作助手会逐段判断是否需要修改">只改选段</button></div>
+          <div class="actions"><button id="revise" class="primary">整章改稿</button><button id="revise-selection" title="按住 Ctrl 选中多处，创作助手会逐段判断是否需要修改。整段删除请手动操作。">只改选段</button></div>
 </div>
       <button id="to-ledger" class="ledger-link">前往定稿台账<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></button></section>
         <section class="tool-panel" id="writer-panel" hidden>
@@ -179,6 +179,7 @@
       <span>评论者阅读范围：</span><span id="comment-start"></span><span>——</span>
       <select id="comment-end" aria-label="评论者阅读截止章节"></select>
     </div>
+    <p id="comment-budget" class="hint" hidden></p>
     <div id="commentary-stale-banner" class="stale-banner" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-rules"></use></svg>定稿内容已变化，请重新评论后继续讨论。</div>
     <section id="commentary-empty" class="commentary-empty">
       <span class="envelope" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg></span>
@@ -209,7 +210,14 @@
       <div id="commentary-discussion"></div>
     </div>
     <div id="commentary-reply-area" hidden>
+      <label id="comment-history-label" hidden>附带历史对话
+        <select id="comment-history" aria-label="附带历史对话">
+          <option value="all">全部</option><option value="5">最近 5 轮</option><option value="2">最近 2 轮</option>
+          <option value="1">最近 1 轮</option><option value="0">仅初评</option>
+        </select>
+      </label>
       <label>回复评论者<textarea id="comment-reply" maxlength="12000" placeholder="回应评论，或追问一条建议……"></textarea></label>
+      <p class="hint" id="reply-budget"></p>
       <div class="actions"><span class="hint" id="reply-reason"></span><button id="send-comment-reply" class="primary">发送回复</button></div>
     </div>
   </aside>
@@ -258,6 +266,7 @@
       </div>
       <label id="project-path-label" hidden>项目文件路径<input id="import-project-path" maxlength="32767" placeholder="填写 .novelproj 文件的完整路径"></label>
       <label style="margin-top:10px">本项目保存目录<input id="save-directory" placeholder="例如 D:\小说项目\我的小说"></label>
+      <p class="hint" id="project-save-error" role="alert" hidden></p>
       <button id="apply-directory">应用保存目录</button><p class="hint" id="autosave-state" role="status">每 30 分钟自动保存，保留最近两份</p><p class="hint" id="directory-state"></p>
       <p class="hint">项目文件（.novelproj）包含规则、风格、全部稿件版本、审稿记录和当前编辑，不包含 API 密钥。</p>
     </div>

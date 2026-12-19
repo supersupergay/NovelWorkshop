@@ -263,6 +263,32 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(state["draft"]["current_review"])
         self.assertEqual(len(state["versions"]), 1)
 
+    def test_preferences_do_not_demote_final_or_mask_evidence_changes(self):
+        self.card()
+        body = "他推开门。"
+        version = self.action("manual", number=1, body=body)["version"]
+        with patch.object(novel, "call_model", return_value=review_fixture(body)):
+            self.action("review", number=1, version=version)
+        self.action("approve", number=1, version=version)
+        for key, value in (("style", "短句"), ("review_requirements", "重点查时间线")):
+            changed = self.action(key, **{key:value}, version=version)["review_changes"]
+            self.assertIn("preferences", changed[version])
+            self.assertNotIn("evidence", changed[version])
+            state = self.app.state("main", 1)
+            self.assertFalse(state["chapters"][0]["stale"])
+            self.assertFalse(state["draft"]["current_review"])
+            self.assertEqual(state["draft"]["review_changes"], changed[version])
+            self.assertEqual(self.app.export_rows("main")[0]["body"], body)
+            self.action(key, **{key:""})
+        self.assertTrue(self.app.state("main", 1)["draft"]["current_review"])
+        self.action("review-ai-style", review_ai_style=True)
+        self.assertFalse(self.app.state("main")["chapters"][0]["stale"])
+        both = self.action("rules", rules="冬天", version=version)["review_changes"][version]
+        self.assertTrue(both["preferences"] and both["evidence"])
+        self.assertTrue(self.app.state("main")["chapters"][0]["stale"])
+        with self.assertRaisesRegex(novel.AppError, "过期"):
+            self.action("approve", number=1, version=version)
+
     def test_internal_evidence_and_style_without_external_reference(self):
         self.card()
         self.action("review_requirements", review_requirements="", review_ai_style=True)
@@ -270,12 +296,72 @@ class UpdateTests(unittest.TestCase):
         identifier = self.action('manual', number=1, body=text)['version']
         issues = [dict(kind=kind, severity='中', draft_quote='他先出门。', source_id=source,
                        source_quote='他又说自己一直没有出门。' if source else '', reason='具体问题', suggestion='调整')
-                  for kind, source in [('内部逻辑','DRAFT'), ('AI痕迹',''), ('节奏','')]]
+                  for kind, source in [('内部逻辑','DRAFT'), ('AI痕迹',''), ('节奏',''), ('内部逻辑',''),
+                                       ('冲突',''), ('铺垫不足',''), ('可能有意留白','')]]
+        issues.append(dict(issues[2], source_id="DRAFT"))
+        issues.append(dict(issues[2], draft_quote="正文里不存在"))
         with patch.object(novel, 'call_model', return_value=review_fixture(text, issues)):
             self.action('review', number=1, version=identifier)
         found = self.app.state('main', 1)['draft']['report']['issues']
-        self.assertEqual([x['kind'] for x in found], ['内部逻辑','AI痕迹','节奏'])
+        self.assertEqual([x['kind'] for x in found], ['内部逻辑','AI痕迹','节奏','内部逻辑'] + ['待核实'] * 5)
         self.assertTrue(found[0]['source_verified'])
+
+    def test_comment_estimates_match_json_with_escapes_and_unicode(self):
+        self.configure_commentator()
+        self.final(1, '🌙\n他说"下雨了"。')
+        self.final(2, "她点头。")
+        persona = '编辑"甲"'
+        self.action("commentator-persona", persona=persona)
+        sizes = self.app.state("main")["comment_sizes"]
+        with patch.object(novel, "call_model", return_value={"body":'来信🌙\n"雨"'}) as model:
+            for end in (1, 2):
+                result = self.action("comment", end_chapter=end)
+                self.assertEqual(sizes[end] + len(novel.chat.encoded(persona)) - 2,
+                                 novel.comment_size(model.call_args.args[3]))
+            reply = '请说说\n"雨"🌙'
+            for turns in (0, 1, 2, 1, 0):
+                state = self.app.state("main")
+                self.assertEqual(state["reply_costs"], result["reply_costs"])
+                estimate = sizes[2] + state["reply_costs"][turns] + len(novel.chat.encoded(reply)) - 2
+                result = self.action("comment-reply", reply=reply, history_rounds=turns,
+                                     commentary_token=result["commentary_token"])
+                self.assertEqual(estimate, novel.comment_size(model.call_args.args[3]))
+
+    def test_comment_budget_preserves_letter_and_omitted_history(self):
+        self.final(1, "第一章")
+        self.final(2, "文" * 1700)
+        def configure(limit):
+            self.action("settings", role="commentator", provider="custom_chat",
+                        base="http://127.0.0.1:1234/v1", model="reader", key="", input_limit=limit)
+        configure(1400)
+        self.assertEqual(novel.Workshop(self.root / "data").settings["commentator"]["input_limit"], 1400)
+        with patch.object(novel, "call_model", return_value={"body":"来信"}) as model:
+            letter = self.action("comment", end_chapter=1)
+            with self.assertRaisesRegex(novel.AppError, "输入额度 1400"):
+                self.action("comment", end_chapter=2)
+            self.assertEqual(model.call_count, 1)
+            self.assertEqual(self.app.state("main")["commentary"], letter["commentary"])
+            configure(6000)
+            def reply(previous, message, **options):
+                return self.action("comment-reply", reply=message,
+                                   commentary_token=previous["commentary_token"], **options)
+            long = reply(letter, "很长" * 800)
+            short = reply(long, "第二轮")
+            configure(1400)
+            with self.assertRaisesRegex(novel.AppError, "输入额度"):
+                reply(short, "第三轮")
+            self.assertEqual(model.call_count, 3)
+            self.assertEqual(self.app.state("main")["commentary"], short["commentary"])
+            third = reply(short, "第三轮", history_rounds=1)
+            payload = model.call_args.args[3]
+            self.assertEqual([c["number"] for c in payload["final_chapters"]], [1])
+            self.assertEqual([m["content"] for m in payload["discussion"]], ["来信", "第二轮", "来信", "第三轮"])
+            last = reply(third, "第四轮", history_rounds=0)
+            self.assertEqual(len(model.call_args.args[3]["discussion"]), 2)
+            self.assertEqual(len(last["commentary"]["messages"]), 8)
+            self.assertEqual(last["commentary"]["messages"][:4], short["commentary"]["messages"])
+            with self.assertRaises(novel.AppError):
+                reply(last, "无效", history_rounds=-1)
 
     def test_comment_only_final_content_and_manual_gate_and_stale_persistence(self):
         self.configure_commentator()

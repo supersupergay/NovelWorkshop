@@ -331,6 +331,30 @@ class WriterChatTests(unittest.TestCase):
             self.assertEqual(saved["chat_composer"], {"epoch":1,"text":"待发","refs":[]})
             self.assertIn("过期引用", result["notice"])
 
+    def test_mentions_in_question_summary_and_references_survive_renumbering(self):
+        for n in (3, 6, 8):
+            self.card(n)
+        self.send("第六章埋伏笔", 3)
+        self.answer["summary"] = "第六章回收"
+        self.send("纸条", 3)
+        self.answer["summary"] = "下雨"
+        self.send("看这里", 3, refs=[{"kind":"card", "chapter":6}])
+        for i in range(4):
+            self.send("天气", 3)
+        def history(position, project="main"):
+            preview = self.app.action(project, "chat-preview", dict(epoch=0, number=8, question=f"第{position}章那条线怎么接？"))
+            return [item["turn"] for item in preview["payload"]["discussion"]]
+        self.assertEqual(history(6)[:3], [1, 2, 3])
+        saved = self.app.backup("main")
+        for turn in saved["writer_chat"]["turns"]:
+            turn.pop("mentioned_ids", None)
+        legacy = open_test_snapshot(self.app, saved)["project"]
+        self.assertEqual(history(6, legacy)[:3], [1, 2, 3])
+        self.act("move-chapter", number=6, target=5, confirmed=True)
+        self.assertEqual(history(5)[:3], [1, 2, 3])
+        self.assertEqual(history(6), [4, 5, 6, 7])
+        projects.validate_project(self.app.backup("main"))
+
     def test_author_generates_using_named_chapter_from_older_history(self):
         self.card(3)
         self.card(12)

@@ -152,7 +152,6 @@ class ModelStream:
     def __init__(self, identifier, emit=None):
         self.identifier = identifier
         self.emit = emit
-        self.text = ""
         self.cancelled = Event()
         self.sealed = False
         self.lock = Lock()
@@ -208,6 +207,8 @@ class ModelStream:
 
 def read_events(response, stream, protocol=None):
     lines = []
+    chunks = []
+    characters = 0
     size = 0
     complete = False
     chat_text = False
@@ -249,24 +250,31 @@ def read_events(response, stream, protocol=None):
             reason = event["delta"].get("stop_reason")
             if reason not in (None, "end_turn", "stop_sequence"):
                 raise AppError("模型未完整输出。")
-            messages_finished = reason is not None
+            messages_finished |= reason is not None
         elif kind == "message_stop":
             complete = messages_finished
         elif kind == "response.output_text.delta":
             chunk = event["delta"]
         elif kind == "response.completed":
-            complete = event["response"].get("status") == "completed"
-        elif kind in {"response.failed","response.incomplete","response.refusal.delta","error"}:
+            result = event["response"]
+            if any(part.get("type") == "refusal" for item in result.get("output", [])
+                   if item.get("type") == "message" for part in item.get("content", [])):
+                raise AppError("模型拒绝了本次请求。")
+            complete = result.get("status") == "completed"
+        elif kind in {"response.failed","response.incomplete","response.refusal.delta","response.refusal.done","error"}:
             raise AppError("模型拒绝或未完整输出。")
         if chunk and stream.emit:
             stream.events.put(("delta", chunk))
-        stream.text += chunk
-        if len(stream.text) > 80000:
+        if chunk:
+            chunks.append(chunk)
+            characters += len(chunk)
+        if characters > 80000:
             raise AppError("模型输出超过 80000 字符。")
     stream.check()
-    if not complete or not stream.text.strip():
+    text = "".join(chunks)
+    if not complete or not text.strip():
         raise AppError("模型流式响应未完整结束。")
-    return stream.text
+    return text
 
 
 def request_json(url, payload, headers, timeout, proxy=False, stream=None, protocol=None):
