@@ -112,6 +112,61 @@ class Workflows(unittest.TestCase):
         self.assertFalse(state["draft"]["report"])
         self.assertFalse(state["writer_chat"]["turns"])
 
+    def test_review_only_settings_do_not_consume_writing_budget_or_invalidate_preview(self):
+        self.card(1)
+        self.app.settings["writer"]["input_limit"] = 4096
+        version = self.act("manual", number=1, body="初稿")["version"]
+        before = self.act("write-preview", number=1, operation="generate")
+        self.act("review_requirements", review_requirements="审" * 4000, review_ai_style=True)
+        self.act("ai-features", features=dict(writer="write", review=False, comment=False))
+        cases = [("generate", {}), ("revise", dict(version=version, instruction="改稿")),
+                 ("selection", dict(version=version, selection=dict(
+                     kind="selection", chapter=1, version=version, start=0, text="初")))]
+        with patch.object(novel, "call_model", return_value={"body": "新"}) as model:
+            for op, data in cases:
+                preview = self.act("write-preview", number=1, operation=op, **data)
+                if op == "generate":
+                    self.assertEqual(before["token"], preview["token"])
+                context = preview["payload"]["context"]
+                self.assertTrue({"basis", "review_requirements", "review_ai_style"}.isdisjoint(context))
+                self.act(op, number=1, token=preview["token"], **data)
+                self.assertEqual(model.call_args.args[3], preview["payload"])
+                self.assertNotIn("review_requirements", self.app.state("main", 1)["draft"]["writing_basis"])
+
+    def test_writing_rechecks_style_and_evidence_only(self):
+        self.card(1)
+        def change_settings(*args):
+            with novel.database(self.app.paths["main"]) as db:
+                db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", edits.items())
+            return {"body": "新稿"}
+        edits = {"review_requirements": "检查节奏", "review_ai_style": "true"}
+        with patch.object(novel, "call_model", side_effect=change_settings):
+            self.act("generate", number=1)
+            edits = {"style": "短句", "rules": "冬天"}
+            with self.assertRaisesRegex(novel.AppError, "写作风格.*故事规则"):
+                self.act("generate", number=1)
+        self.assertEqual(len(self.app.state("main", 1)["versions"]), 1)
+
+    def test_rare_older_source_and_dynamic_index(self):
+        with novel.database(self.app.paths["main"]) as db:
+            for n in range(1, 52):
+                db.execute("INSERT INTO chapters(number,title,goal,tags,refs) VALUES(?,?,?,?,?)",
+                           (n, "章节", "目标" * 25, "主角,铜铃" if n == 51 else "", ""))
+                if n < 51:
+                    draft = novel.insert_draft(db, n, "铜铃" if n == 1 else "主角" * 600)
+                    db.execute("UPDATE drafts SET approved=1, notes=? WHERE id=?", ("记录" * 48, draft))
+                    db.execute("UPDATE chapters SET canon=? WHERE number=?", (draft, n))
+        def preview(limit):
+            self.app.settings["writer"]["input_limit"] = limit
+            result = self.act("write-preview", number=51, operation="generate")
+            self.assertLessEqual(result["characters"], limit)
+            return result["payload"]["context"]
+        large, small = preview(52000), preview(6400)
+        for context in (large, small):
+            self.assertEqual([row["chapter"] for row in context["sources"][:2]], [50, 1])
+        self.assertGreater(len(large["chapter_index"]), 20)
+        self.assertLess(len(small["chapter_index"]), len(large["chapter_index"]))
+
     def test_exact_budget_and_explicit_sources(self):
         self.card(1)
         v = self.act("manual", number=1, body="字"*20000)["version"]
@@ -437,6 +492,25 @@ class Workflows(unittest.TestCase):
                 self.act(name, workspace=workspace)
         preview = self.act("chat-preview", epoch=0, question="讨论", refs=[ref.copy()])
         self.assertEqual(preview["payload"]["references"][0]["text"], text)
+
+    def test_chat_send_clears_only_the_matching_compact_composer(self):
+        self.card(1)
+        body = "月光落在窗沿"
+        version = self.act("manual", number=1, body=body)["version"]
+        ref = dict(kind="selection", chapter=1, version=version, start=0, length=2,
+                   sha256=hashlib.sha256(body[:2].encode()).hexdigest())
+        workspace = dict(active=1, version=version, number="1", title="章节", goal="", tags="", refs="",
+                         body=body, notes="", instruction="", rules="", style="", override=False)
+        for text in ("下一句", "讨论"):
+            workspace["chat_composer"] = dict(epoch=0, text=text, refs=[ref.copy()])
+            self.act("save-project", workspace=workspace)
+            request = dict(epoch=0, question="讨论", refs=[ref.copy()])
+            preview = self.act("chat-preview", **request)
+            with patch.object(novel, "call_model", return_value=dict(reply="好的", summary="月光")):
+                self.act("chat-send", **request, token=preview["token"])
+            self.assertEqual(request["refs"], [ref])
+            saved = self.app.state("main", 1)["workspace"]
+            self.assertEqual("chat_composer" in saved, text != "讨论")
 
     def test_stream_finishes_for_each_protocol_and_rejects_incomplete(self):
         examples = [

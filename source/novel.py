@@ -1,5 +1,6 @@
 """Novel Workshop, a local browser app. Run with Python 3.10+."""
 import argparse
+from collections import Counter
 import unicodedata
 from page import render
 import credentials
@@ -207,17 +208,27 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
             raise AppError(f"指定参考正文过长，第 {ordering[number]} 章超出输入额度。")
         blocks.append({"id": f"C{number}V{row['id']}", "chapter": number, "version": row["id"],
                        "title": row["title"], "body": row["body"], "notes": row["notes"]})
-    ranked = []
+    # Reserve room for the recent index after explicit sources. The preceding
+    # chapter may also use this space if the budget is tight.
+    index_limit = budget // 5
+    hits = {}
+    frequency = Counter()
     for row in rows:
         number = row["number"]
         if number in explicit or ordering[number] >= position:
             continue
         searchable = "\n".join((row["tags"], row["title"], row["notes"], row["body"]))
-        score = sum(term in searchable for term in terms)
-        if score or number == previous:
-            ranked.append((number == previous, score, number))
-    for _, _, number in sorted(ranked, reverse=True):
-        if budget < 1200:
+        matches = [term for term in terms if term in searchable]
+        frequency.update(matches)
+        if matches or number == previous:
+            hits[number] = matches
+
+    def relevance(number):
+        return (number == previous, sum(1 / frequency[t] for t in hits[number]), ordering[number])
+
+    for number in sorted(hits, key=relevance, reverse=True):
+        available = budget if number == previous else budget - index_limit
+        if available < 1200:
             break
         row = by_number[number]
         if number == previous:
@@ -225,15 +236,17 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
         else:
             paragraphs = re.split(r"\n\s*\n", row["body"])
             matches = sorted(enumerate(paragraphs),
-                             key=lambda pair: -sum(term in pair[1] for term in terms))[:3]
+                             key=lambda pair: -sum(1 / frequency[t] for t in hits[number] if t in pair[1]))[:3]
             excerpt = "\n\n".join(p[:1300] for _, p in sorted(matches))
         notes = row["notes"][:1800]
-        excerpt = excerpt[:max(0, budget - len(notes))]
+        if len(notes) >= available:
+            continue
+        excerpt = excerpt[:available - len(notes)]
         budget -= len(excerpt) + len(notes)
         blocks.append({"id": f"C{number}V{row['id']}", "chapter": number, "version": row["id"],
                        "title": row["title"], "body": excerpt, "notes": notes})
     index = []
-    index_budget = min(3000, max(0, budget))
+    index_budget = min(index_limit, budget)
     for row in chapter_index(db, position, 100):
         item = dict(row)
         index_budget -= len(chat.encoded(item)) + 2
@@ -251,13 +264,14 @@ def make_context(db, card, budget=CONTEXT_LIMIT, draft_fallback=False, fallback_
     basis_card = {k: card[k] for k in ("title", "goal", "tags", "pacing")}
     basis_card["refs"] = ",".join(map(str, explicit))
     model_card = {**basis_card, "number": position, "refs": ",".join(str(ordering[n]) for n in explicit)}
+    style = get_style(db)
     context = {"chapter_index": index[::-1], "card": model_card,
-               "rules": rules, "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements"), "sources": blocks,
+               "rules": rules, "writing_style": style, "sources": blocks,
                "basis": {"rules": rules, "previous": previous, "position":position,
                          "index_count":len(index), "index_hash":index_signature(index[::-1]), **({"draft_source": fallback} if fallback else {}),
                          "card": basis_card,
                          "versions": versions,
-                         "writing_style": get_style(db), "review_requirements": get_setting(db, "review_requirements")}}
+                         "writing_style": style}}
     if blocks:
         context["basis"]["ledger_hash"] = ledger_signature((b["chapter_id"], b["notes"]) for b in blocks)
     return context, skipped_refs
@@ -268,10 +282,11 @@ def review_changes(db, number, report, body=None):
         return {}
     basis = report["basis"]
     preferences = []
-    if "issues" in report and basis.get("review_ai_style", False) != check_ai_style(db):
-        preferences.append("AI 痕迹检查")
-    if basis.get("review_requirements", "") != get_setting(db, "review_requirements"):
-        preferences.append("审稿要求")
+    if "issues" in report:
+        if basis.get("review_ai_style", False) != check_ai_style(db):
+            preferences.append("AI 痕迹检查")
+        if basis.get("review_requirements", "") != get_setting(db, "review_requirements"):
+            preferences.append("审稿要求")
     if basis.get("writing_style", "") != get_style(db):
         preferences.append("写作风格")
     changes = {"preferences": preferences} if preferences else {}
@@ -280,8 +295,11 @@ def review_changes(db, number, report, body=None):
     return changes
 
 
-def review_is_current(db, number, report, body=None):
-    return bool(report) and not review_changes(db, number, report, body)
+def changed_inputs(changes):
+    fields = list(changes.get("preferences", []))
+    if changes.get("evidence"):
+        fields.append("故事规则、参考章节或章节卡等依据")
+    return "、".join(fields)
 
 
 def evidence_is_current(db, number, report, body):
@@ -483,7 +501,7 @@ def writing_format(context):
 
 
 def write_body(settings, context, base=None, instruction=""):
-    payload = {"context": context, "previous_draft": base or "", "revision_instruction": instruction}
+    payload = {"context": model_context(context), "previous_draft": base or "", "revision_instruction": instruction}
     system, schema = writing_format(context)
     result = call_model(settings["writer"], "writer", system, payload, schema)
     if "replacement_ranges" in context:
@@ -513,15 +531,20 @@ def write_body(settings, context, base=None, instruction=""):
     return body
 
 
-def fit_context(payload, limit, overhead, role):
+def model_context(context):
+    # Validation snapshots stay local. Only the actual model input counts toward the limit.
+    return {key: value for key, value in context.items() if key != "basis"}
+
+
+def fit_context(payload, basis, limit, overhead, role):
     context = payload["context"]
-    explicit = set(split_terms(context["basis"]["card"]["refs"]))
+    explicit = set(split_terms(basis["card"]["refs"]))
     # Keep named sources whole. Remove optional material until the complete request fits.
     size = len(chat.encoded(payload)) + overhead
     while size > limit and context["chapter_index"]:
         entry = context["chapter_index"].pop(0)
         size -= len(chat.encoded(entry)) + (2 if context["chapter_index"] else 0)
-    context["basis"].update(index_count=len(context["chapter_index"]), index_hash=index_signature(context["chapter_index"]))
+    basis.update(index_count=len(context["chapter_index"]), index_hash=index_signature(context["chapter_index"]))
     size = len(chat.encoded(payload)) + overhead
     for source in reversed(context["sources"][:]):
         if size <= limit:
@@ -533,8 +556,8 @@ def fit_context(payload, limit, overhead, role):
             source["body"] = source["body"][-(len(source["body"]) - excess):]
         else:
             context["sources"].remove(source)
-            context["basis"]["versions"].pop(str(source["chapter_id"]))
-            context["basis"]["ledger_hash"] = ledger_signature(
+            basis["versions"].pop(str(source["chapter_id"]))
+            basis["ledger_hash"] = ledger_signature(
                 (b["chapter_id"], b["notes"]) for b in context["sources"])
         size = len(chat.encoded(payload)) + overhead
     if size > limit:
@@ -553,8 +576,8 @@ def review_body(settings, context, body):
     schema = REVIEW_WITH_STYLE_SCHEMA if with_style else REVIEW_SCHEMA
     scope = "章内逻辑、行文节奏和疑似 AI 痕迹" if with_style else "章内逻辑和行文节奏"
     payload = {"task": "审查完整 draft 正文的" + scope, "draft": body,
-               "draft_characters": str(len(body)), "context": context}
-    fit_context(payload, review_limit(settings), chat.overhead(instructions, schema), "审稿")
+               "draft_characters": str(len(body)), "context": model_context(context)}
+    fit_context(payload, context["basis"], review_limit(settings), chat.overhead(instructions, schema), "审稿")
     raw = call_model(settings["reviewer"], "reviewer", instructions, payload, schema)
     if not isinstance(raw["issues"], list):
         raise AppError("审稿问题清单格式异常。")
@@ -980,18 +1003,30 @@ class Workshop:
                     draft[key] = json.loads(draft[key]) if draft[key] else None
         return content
 
-    def export_rows(self, project, trial=False, omissions=None):
+    def export_rows(self, project, trial=False, omissions=None, start=None, end=None, layout=None):
+        if (start is not None or end is not None) and (
+                type(start) is not int or type(end) is not int or not 1 <= start <= end <= 1_000_000_000):
+            raise AppError("请选择有效的导出起止章。")
         wanted = "(SELECT MAX(id) FROM drafts WHERE chapter=c.number)" if trial else "c.canon"
         rows, skipped = [], []
         with database(self.paths[project]) as db:
-            for row in db.execute(f"""SELECT c.number AS id, COALESCE(c.position,c.number) AS number,c.title,d.body
-                   FROM chapters c LEFT JOIN drafts d ON d.id={wanted} ORDER BY COALESCE(c.position,c.number)"""):
+            db.execute("BEGIN")
+            if layout is not None and layout != get_setting(db, "layout"):
+                raise AppError("章节顺序已变化，请刷新后重新选择导出范围。")
+            # Keep all missing chapters for the existing whole-book confirmation
+            # signature, but load manuscript text only inside the chosen range.
+            query = f"""SELECT c.number AS id, COALESCE(c.position,c.number) AS number,c.title,d.body
+                        FROM chapters c LEFT JOIN drafts d ON d.id={wanted}
+                        WHERE d.id IS NULL OR ? IS NULL OR COALESCE(c.position,c.number) BETWEEN ? AND ?
+                        ORDER BY COALESCE(c.position,c.number)"""
+            for row in db.execute(query, (start, start, end)):
                 if row["body"] is None:
                     skipped.append((row["id"], row["number"], row["title"]))
                 else:
                     rows.append(row)
-        if skipped and omissions != index_signature(skipped):
-            raise AppError(f"有 {len(skipped)} 章将被跳过，请刷新页面后确认导出范围。")
+            missing = sum(start is None or start <= n <= end for _, n, _ in skipped)
+            if missing and omissions != index_signature(skipped):
+                raise AppError(f"有 {missing} 章将被跳过，请刷新页面后确认导出范围。")
         return rows
 
     def export(self, project):
@@ -1220,6 +1255,7 @@ class Workshop:
                 system = self.writer_chat_system()
                 refs, preview = self.chat_input(db, conversation, data, profile, system)
                 self.check_preview(preview, data, required=True)
+                sent_refs = chat.composer_refs(data.get("refs", []), refs)
                 number = data.get("number")
         profile["_stream"] = stream
         answer = call_model(profile, "writer", system, preview["payload"], chat.CHAT_SCHEMA)
@@ -1242,14 +1278,13 @@ class Workshop:
                         "refs": refs, "reply": reply,
                         "model": profile["model"], "summary": summary, "plan": None, "result": None}
                 mentioned = chat.mentioned_ids(chapter_store.positions(db), turn["question"] + " " + summary)
-                if mentioned:
-                    turn["mentioned_ids"] = sorted(mentioned)
+                turn["mentioned_ids"] = sorted(mentioned)
                 conversation["turns"].append(turn)
                 chat.save(db, conversation)
                 workspace = json.loads(get_setting(db, "workspace", "null"))
                 composer = (workspace or {}).get("chat_composer")
                 if (composer and composer["epoch"] == conversation["epoch"] and
-                        composer["text"].strip() == turn["question"] and composer["refs"] == data.get("refs", [])):
+                        composer["text"].strip() == turn["question"] and composer["refs"] == sent_refs):
                     del workspace["chat_composer"]
                     db.execute("UPDATE settings SET value=? WHERE key='workspace'", (chat.encoded(workspace),))
                 return chat.display_history(db, conversation)
@@ -1282,12 +1317,13 @@ class Workshop:
         if operation == "selection":
             context.update(selection_context(base, number, base_id, data))
         system, schema = writing_format(context)
+        basis = context.pop("basis")
         payload = {"context": context, "previous_draft": base or "", "revision_instruction": instruction}
         include_chat = use_chat and (conversation["turns"] or refs)
         if include_chat:
             ordering = chapter_store.positions(db)
             context.update(references=[chat.expand(db, ref, ordering) for ref in refs], discussion=[])
-        fit_context(payload, limit, chat.overhead(system, schema), "创作助手")
+        fit_context(payload, basis, limit, chat.overhead(system, schema), "创作助手")
         if include_chat:
             overhead = chat.overhead(system, schema) + len(chat.encoded(payload)) - len(chat.encoded(context))
             query = " ".join((card["title"], card["tags"], card["goal"], instruction))
@@ -1295,7 +1331,7 @@ class Workshop:
                           profile.get("input_limit", chat.DEFAULT_LIMIT), overhead, False)
         preview = chat.preview(profile, system, schema, payload, target=(number, operation, base_id, latest, skipped_refs))
         preview["skipped_refs"] = skipped_refs
-        return context, base, instruction, preview
+        return {**context, "basis": basis}, base, instruction, preview
 
     def _action(self, project, action, data, stream=None):
         if project not in self.paths and action not in {"new-project", "import-project"}:
@@ -1513,12 +1549,25 @@ class Workshop:
                 if action == "comment-reply":
                     update_workspace(db, comment_reply="")
             return {"commentary": comment, "commentary_token": self.comment_token(comment), "reply_costs": reply_costs(comment)}
+        if action == "book-ledger":
+            with database(self.paths[project]) as db:
+                rows = db.execute("""SELECT c.number, COALESCE(c.position,c.number) AS position,
+                                     c.title,c.canon,d.notes FROM chapters c
+                                     JOIN drafts d ON d.id=c.canon AND d.chapter=c.number
+                                     ORDER BY COALESCE(c.position,c.number)""")
+                return {"entries": [dict(row) for row in rows]}
         if action in {"rules", "style", "review_requirements", "review-ai-style"}:
             with database(self.paths[project]) as db:
                 changes = {}
                 if action != "review-ai-style":
                     label = {"rules":"故事规则", "style":"写作风格", "review_requirements":"审稿要求"}[action]
                     changes[action] = clean_text(data.get(action), label, 16000 if action == "rules" else 12000)
+                    if action == "rules":
+                        old_rules = get_rules(db)
+                        changes["affected"] = sum(
+                            json.loads(row["report"])["basis"]["rules"] == old_rules
+                            for row in db.execute("SELECT report FROM drafts WHERE report IS NOT NULL")
+                        ) if changes[action] != old_rules else 0
                     db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (action, changes[action]))
                 if action == "review-ai-style" or (action == "review_requirements" and "review_ai_style" in data):
                     enabled = data["review_ai_style"]
@@ -1676,8 +1725,7 @@ class Workshop:
                 if context:
                     changes = review_changes(db, number, {"basis": context["basis"]})
                     if changes:
-                        changed = "、".join(changes.get("preferences", [])) or "故事规则、前文或章节卡"
-                        raise AppError(f"写作期间{changed}已更新，请刷新后重新生成。")
+                        raise AppError(f"写作期间{changed_inputs(changes)}已更新，请刷新后重新生成。")
                 basis = json.dumps(context["basis"], ensure_ascii=False) if context else None
                 parent = data.get("version") if action in {"revise","selection","manual"} else None
                 if parent is not None:
@@ -1738,7 +1786,7 @@ class Workshop:
                 db.execute("DELETE FROM settings WHERE key=?", (f"note_draft:{identifier}",))
                 notes = clean_text(data.get("notes", "" if action == "approve" else None), "定稿台账", 16000)
                 if action == "approve" and review_enabled and report is not None and data.get("override") is not True:
-                    if not review_is_current(db, number, report, row["body"]):
+                    if not evidence_is_current(db, number, report, row["body"]):
                         raise AppError("审稿已过期，请重新审稿，或在台账中勾选人工接受后定稿。")
                     if report["issues"]:
                         raise AppError("审稿仍有问题。请修订，或明确确认人工接受问题。")
@@ -1801,6 +1849,8 @@ class Workshop:
             fallback = basis.get("draft_source")
             context, skipped_refs = make_context(db, card, review_limit(settings), draft_fallback=bool(fallback),
                                                  fallback_chapter=fallback)
+            requirements = get_setting(db, "review_requirements")
+            context["review_requirements"] = context["basis"]["review_requirements"] = requirements
         if with_style:
             context["basis"]["review_ai_style"] = True
         report = review_body(settings, context, row["body"])
@@ -1811,8 +1861,9 @@ class Workshop:
             report["skipped_refs"] = skipped_refs
         with database(path) as db:
             db.execute("BEGIN IMMEDIATE")
-            if not review_is_current(db, number, report):
-                raise AppError("审稿期间前文或章节卡已更新，请重新审稿。")
+            changes = review_changes(db, number, report)
+            if changes:
+                raise AppError(f"审稿期间{changed_inputs(changes)}已更新，请重新审稿。")
             db.execute("UPDATE drafts SET report=? WHERE id=?", (json.dumps(report, ensure_ascii=False), identifier))
 
 
@@ -1901,11 +1952,21 @@ def handler(workshop, token):
                 return self.json_response(200, result)
             if not post and route == "export":
                 fmt = query.get("format", ["md"])[0]
+                bounds = {}
+                for key in ("start", "end"):
+                    if key in query:
+                        if len(query[key]) != 1 or not re.fullmatch(r"[0-9]{1,10}", query[key][0]):
+                            raise AppError("请选择有效的导出起止章。")
+                        bounds[key] = int(query[key][0])
                 rows = workshop.export_rows(project, trial=query.get("scope") == ["latest"],
-                                            omissions=query.get("omissions", [None])[0])
-                data, mime = export_document(workshop.projects.name(project), rows, fmt,
-                                             query.get("indent") == ["1"], query.get("compact") == ["1"])
-                return self.send_content(200, data, mime, workshop.projects.name(project) + "." + fmt)
+                                            omissions=query.get("omissions", [None])[0],
+                                            layout=query.get("layout", [None])[0], **bounds)
+                split = query.get("split") == ["1"]
+                name = workshop.projects.name(project)
+                data, mime = export_document(name, rows, fmt, query.get("indent") == ["1"],
+                                             query.get("compact") == ["1"], split)
+                suffix = f" 第{bounds['start']}-{bounds['end']}章" if bounds else ""
+                return self.send_content(200, data, mime, name + suffix + (".zip" if split else "." + fmt))
             if not post and route == "backup":
                 return self.json_response(200, workshop.backup(project))
             if post and route.startswith("action/"):

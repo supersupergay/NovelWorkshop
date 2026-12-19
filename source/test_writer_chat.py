@@ -331,6 +331,20 @@ class WriterChatTests(unittest.TestCase):
             self.assertEqual(saved["chat_composer"], {"epoch":1,"text":"待发","refs":[]})
             self.assertIn("过期引用", result["notice"])
 
+    def test_future_chapter_number_is_not_a_pinned_or_keyword_hit(self):
+        self.card(1)
+        self.send("第六章埋伏笔", 1)
+        for _ in range(4):
+            self.send("天气", 1)
+        self.card(6)
+        self.card(8)
+        snapshot = self.app.backup("main")
+        self.assertEqual(snapshot["writer_chat"]["turns"][0]["mentioned_ids"], [])
+        restored = open_test_snapshot(self.app, snapshot)["project"]
+        for question in ("第6章", "第六章", "第 6 章"):
+            preview = self.app.action(restored, "chat-preview", dict(epoch=0, number=8, question=question))
+            self.assertEqual([item["turn"] for item in preview["payload"]["discussion"]], [2, 3, 4, 5])
+
     def test_mentions_in_question_summary_and_references_survive_renumbering(self):
         for n in (3, 6, 8):
             self.card(n)

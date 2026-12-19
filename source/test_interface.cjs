@@ -12,7 +12,7 @@ class Element {
  set innerHTML(html){this.children=parse(html);}
  get options(){return this.children;}
  querySelectorAll(selector){let result=[];const visit=e=>{if(selector==='button'&&e.tagName==='button')result.push(e);if(selector==='input:checked'&&e.tagName==='input'&&e.checked)result.push(e);for(const c of e.children||[])visit(c);};for(const c of this.children)visit(c);return result;}
- setAttribute(name,value){this[name]=value;} focus(){} setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;} scrollIntoView(){} showModal(){this.open=true;} close(){this.open=false;this.style={};this.offsetTop=0;this.clientWidth=600;this.clientHeight=400;this.scrollTop=0;} remove(){} click(){if(!this.disabled)return this.onclick?.();}
+ setAttribute(name,value){this[name]=value;} removeAttribute(name){delete this[name];} focus(){} setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;} scrollIntoView(){} showModal(){this.open=true;} close(){this.open=false;this.style={};this.offsetTop=0;this.clientWidth=600;this.clientHeight=400;this.scrollTop=0;} remove(){} click(){if(!this.disabled)return this.onclick?.();}
 }
 function parse(html){let out=[];for(const m of html.matchAll(/<([a-z][a-z0-9]*)[^>]*\bid="([^"]+)"[^>]*>/g)){const e=new Element(m[1]);e.id=m[2];e.open=/\sopen(?:\s|>)/.test(m[0]);elements.set(e.id,e);out.push(e);if(e.tagName==='select'){const o=new Element('option');e.children.push(o);}}return out;}
 const html=cp.execFileSync(process.env.PYTHON || 'python3',[path.join(__dirname,'page.py')],{encoding:'utf8'});parse(html);
@@ -116,9 +116,15 @@ async function setAiFeatures(writing,review,comment){
  assert.equal(elements.get('body').value,'尚未提交的正文');
  await elements.get('theme-toggle').onclick();assert.equal(document.documentElement.dataset.theme,'night');
  await new Promise(r=>setTimeout(r,30));await elements.get('theme-toggle').onclick();assert.equal(document.documentElement.dataset.theme,'day');
+ assert.equal(elements.get('export')['aria-disabled'],'true');
+ assert(!elements.get('export').href);
+ elements.get('export-scope').value='latest';
  elements.get('export-format').value='rtf';elements.get('export-format').onchange();assert(elements.get('export').href.includes('format=rtf'));
- elements.get('body').value='甲“引文”。尾声。';run('draft.report={issues:[{draft_quote:"引文",source_quote:"引文",source_id:"DRAFT",draft_verified:true,source_verified:true,reason:"问题",suggestion:"修改",severity:"低",kind:"节奏"}]};paintReview()');
+ elements.get('body').value='甲“引文”。尾声。';run('draft.report={logic:"总评内容",issues:[{draft_quote:"引文",source_quote:"引文",source_id:"DRAFT",draft_verified:true,source_verified:true,reason:"问题",suggestion:"修改",severity:"低",kind:"节奏"}]};paintReview()');
  const issue=elements.get('issues').children.find(e=>e.tagName==='article');
+ const summary=elements.get('issues').children.find(e=>e.tagName==='details');
+ assert(!summary.open && summary.children[0].textContent==='审稿总评');
+ assert(elements.get('issues').children.indexOf(summary)<elements.get('issues').children.indexOf(issue));
  const [issueHeading, issueFold]=issue.children;
  const issueDetails=issueFold.children[0].children[0];
  const [fold, decision, ignore, adopt]=issueHeading.children;
@@ -126,8 +132,8 @@ async function setAiFeatures(writing,review,comment){
  run('bodyBaseline=$("body").value;paintManuscript()');
  assert.equal(run('issueRanges.length'),1);
  assert.equal(issueDetails.children.filter(e=>e.className==='quote').length,1);
- adopt.onclick();assert(!issueFold.inert);assert(run('revisionInstruction()').includes('建议：修改'));
- fold.onclick();assert(issueFold.inert);assert.equal(decision.textContent,'已采用');
+ adopt.onclick();assert(issueFold.inert);assert(run('revisionInstruction()').includes('建议：修改'));
+ assert.equal(decision.textContent,'已采用');
  fold.onclick();ignore.onclick();assert(issueFold.inert);assert.equal(decision.textContent,'已忽略');
  assert(!run('revisionInstruction()').includes('建议：修改'));
  assert.equal(run('issueRanges.length'),0);
@@ -155,11 +161,16 @@ async function setAiFeatures(writing,review,comment){
  assert(fs.existsSync(path.join(newDirectory,'UI 新项目.noveldb')));
  elements.get('title').value='新章节';elements.get('title').oninput();await click('save-card');
  await setAiFeatures('none',false,false);
- elements.get('body').value='尚未定稿';await click('manual');
+ elements.get('body').value='尚未定稿';run('paintManuscript()');
+ assert.equal(elements.get('manual').className,'primary');
+ await click('manual');
  assert(elements.get('override-option').hidden && elements.get('ledger-review-hint').hidden);
  assert(!elements.get('version').options[0].textContent.includes('未审'));
  await click('approve');
  const finalId=run('draft.id');
+ assert.equal(elements.get('word-count').textContent,'4 汉字');
+ assert(elements.get('word-count').title.includes('全书已定稿 4 字符'));
+ assert.equal(elements.get('manual').className,'');
  assert(html.indexOf('id="save-notes"')<html.indexOf('id="unapprove"') && html.indexOf('id="unapprove"')<html.indexOf('id="approve"'));
  assert(!elements.get('unapprove').hidden);
  const notesStart=routes.length;
@@ -249,7 +260,11 @@ async function setAiFeatures(writing,review,comment){
  assert(!elements.get('preview-confirm').hidden);
  assert.equal(elements.get('body').value,'尚未定稿');
  await click('preview-close');
- await click('generate');await click('preview-confirm');assert.equal(elements.get('body').value,'来自创作助手的正文。');assert.equal(reviewCalls,0);assert.equal(run('draft.report'),null);
+ elements.get('review_requirements').value='未保存的审稿要求';
+ await click('generate');await click('preview-confirm');
+ assert.equal(elements.get('review_requirements').value,'未保存的审稿要求');
+ elements.get('review_requirements').value=run('reviewBaseline');
+ assert.equal(elements.get('body').value,'来自创作助手的正文。');assert.equal(reviewCalls,0);assert.equal(run('draft.report'),null);
  elements.get('refs').value='';await click('save-card');
  await click('write-preview');assert(skippedRefs.hidden);assert.equal(skippedRefs.textContent,'');await click('preview-close');
  await configure('reviewer','reviewer');await click('review');assert.equal(reviewCalls,2);assert(run('draft.report'));
@@ -263,10 +278,10 @@ async function setAiFeatures(writing,review,comment){
  elements.get('review-ai-style').checked=true;
  await elements.get('review-ai-style').onchange();
  assert(html.includes('明确接受审稿问题或按手工定稿导入'));
- await elements.get('approve').onclick();await wait();
- assert(elements.get('status').textContent.includes('人工接受'));
- assert(!run('draft.approved'));
- elements.get('override').checked=true;await elements.get('override').onchange();await click('approve');
+ assert(elements.get('approval-hint').textContent.includes('可以直接定稿'));
+ assert(!elements.get('override').checked);
+ await click('approve');
+ elements.get('override').checked=true;await elements.get('override').onchange();
  assert(run('draft.approved && !draft.current_review'));
  assert(!run('state.chapters.find(c=>c.number===active).stale'));
  assert.equal(elements.get('review-state').textContent,'旧审稿设置');
@@ -395,6 +410,23 @@ async function setAiFeatures(writing,review,comment){
  assert(exported.ok);
  const book=await exported.text();
  assert(book.includes('章节正文4') && !book.includes('章节正文3') && !book.includes('新版本'));
+ elements.get('export-range').value='range';
+ elements.get('export-start').value='4';elements.get('export-end').value='4';
+ elements.get('export-split').checked=true;elements.get('export-split').onchange();
+ assert(elements.get('export-notice').hidden);
+ assert(!elements.get('export-bounds').hidden);
+ const archive=await fetch(new URL(link.href,url));
+ assert(archive.ok);
+ assert.equal(archive.headers.get('content-type'),'application/zip');
+ elements.get('export-end').value='2';elements.get('export-end').onchange();
+ assert.equal(link['aria-disabled'],'true');
+ await click('open-book-ledger');
+ const search=elements.get('ledger-query');
+ search.value='标题4';search.oninput();
+ assert.equal(elements.get('ledger-list').children.length,1);
+ elements.get('ledger-end').value='2';elements.get('ledger-end').onchange();
+ assert.equal(elements.get('ledger-list').children.length,0);
+ await click('close-book-ledger');
  const importedSource=path.join(root,'异地项目.novelproj');
  fs.writeFileSync(importedSource,JSON.stringify({format:'novel-workshop-project',version:1,name:'异地项目',rules:'原电脑设定',style:'',chapters:[],drafts:[]}));
  await click('project-link');assert(elements.get('project-settings').open);

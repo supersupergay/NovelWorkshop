@@ -217,8 +217,13 @@ function showPreview(preview, title, callback, confirmLabel=title) {
   if (p.question) box.append(details("本轮问题", p.question));
   if (p.current_chapter) box.append(details("当前章节", p.current_chapter));
   if (p.context) {
-    box.append(details("章节卡、现行规则与写作风格", {章节卡:c.card, 故事规则:c.rules, 写作风格:c.writing_style, 审稿要求:c.review_requirements}));
-    if (c.chapter_index?.length) box.append(details("前章索引 · 目标与定稿台账", c.chapter_index));
+    box.append(details("章节卡、现行规则与写作风格", {章节卡:c.card, 故事规则:c.rules, 写作风格:c.writing_style}));
+    if (c.sources.length) box.append(el("p", "正文参考章节 · " + c.sources.map(s => "第 " + s.chapter + " 章").join("、"), "hint"));
+    if (c.chapter_index?.length) {
+      const index = c.chapter_index;
+      const range = index.length === 1 ? index[0].number : index[0].number + "–" + index.at(-1).number;
+      box.append(details("前章索引 · 第 " + range + " 章的目标与定稿台账", index));
+    }
     for (const source of c.sources) box.append(details((source.status || "定稿") + "参考 · 第 " + source.chapter + " 章 · 稿件 #" + source.version, source));
     if (p.previous_draft) box.append(details("本次改稿底稿", p.previous_draft));
     if (c.replacement_range) box.append(details("替换选段", c.replacement_range.text));

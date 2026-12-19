@@ -102,6 +102,17 @@ def restore_selection(body, ref):
     ref["text"] = text
 
 
+def composer_refs(raw, pinned):
+    """Match the editor format, using the verified selection text."""
+    result = []
+    for ref, resolved in zip(raw, pinned, strict=True):
+        if ref["kind"] == "selection" and "sha256" in ref:
+            ref = {k: v for k, v in ref.items() if k not in ("length", "sha256")}
+            ref["text"] = resolved["text"]
+        result.append(ref)
+    return result
+
+
 def check_selection(body, ref):
     start, excerpt = ref.get("start"), ref.get("text")
     if (type(start) is not int or start < 0 or not isinstance(excerpt, str) or
@@ -145,6 +156,7 @@ def pin(db, chat, ref):
     if kind == "draft":
         return result
     if kind == "selection":
+        ref = ref.copy()
         restore_selection(body, ref)
         check_selection(body, ref)
         return {**result, "label": result["label"] + " · 选段", "start": ref["start"], "text": ref["text"]}
@@ -197,7 +209,12 @@ def expand(db, ref, ordering=None):
     return data
 
 
+CHAPTER_MENTION = re.compile(r"第\s*([0-9]{1,9}|[零〇一二两三四五六七八九十百千万]{1,16})\s*章")
+
+
 def terms(text):
+    # Chapter references are ranked separately by stable ID, not by their digits.
+    text = CHAPTER_MENTION.sub(" ", text)
     words = re.findall(r'[a-z0-9]+|[\u3400-\u9fff]+', text.lower())
     return {s for word in words for s in ([word] if word.isascii() or len(word) < 2
                                            else [word[i:i+2] for i in range(len(word)-1)])}
@@ -206,7 +223,7 @@ def terms(text):
 def chapter_mentions(text):
     numbers = set()
     digits = "零一二三四五六七八九"
-    for value in re.findall(r"第\s*([0-9]{1,9}|[零〇一二两三四五六七八九十百千万]{1,16})\s*章", text):
+    for value in CHAPTER_MENTION.findall(text):
         if value.isascii():
             numbers.add(int(value))
             continue
@@ -247,7 +264,7 @@ def assemble(db, chat, payload, refs, chapter, query, limit, overhead, chatting)
     ranked = []
     turns = chat["turns"]
     for idx, turn in enumerate(turns, 1):
-        overlap = len(words & terms(turn["summary"] + turn["question"]))
+        overlap = len(words & terms(turn["summary"] + " " + turn["question"]))
         same = chapter is not None and turn["chapter"] == chapter
         recent = chatting and idx > len(turns) - 4
         explicit = any(ref.get("chapter") in targets for ref in turn["refs"])
