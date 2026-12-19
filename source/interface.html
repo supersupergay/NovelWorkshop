@@ -32,7 +32,18 @@
   <button id="project-link" title="切换或管理项目"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span id="project-tag">项目</span><svg class="icon" aria-hidden="true"><use href="#i-chev"></use></svg></button>
   <nav class="topnav" aria-label="主导航"><button id="home-link" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>写作台</button><button id="open-commentary"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>定稿评论</button><button id="settings-link"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>设置</button></nav>
   <div class="statusbar"><i class="dot final"></i><div id="status" role="status" aria-live="polite">正在加载……</div><span id="model-dots" class="running-dots" hidden aria-hidden="true">...</span><button id="stop-generation" hidden>停止生成</button><span class="sr-only" id="work-status"></span></div>
-  <div class="toolbar"><details class="export-menu" id="export-menu"><summary><svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>导出</summary><div class="popover"><label for="export-format" class="sr-only">导出格式</label><select id="export-format" style="width:auto"><option value="docx">Word (.docx)</option><option value="txt">纯文本 (.txt)</option><option value="md">Markdown (.md)</option><option value="rtf">富文本 (.rtf)</option><option value="html">网页 (.html)</option></select><select id="export-scope" aria-label="导出范围"><option value="final">仅定稿</option><option value="latest">每章最新试读稿</option></select><label><input type="checkbox" id="export-indent">首行缩进</label><label><input type="checkbox" id="export-compact">压缩连续空行</label><span id="export-notice" role="status" hidden></span><a id="export" class="button" aria-describedby="export-notice" download>导出</a></div></details>
+  <div class="toolbar"><details class="export-menu" id="export-menu"><summary><svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>导出</summary><div class="popover">
+      <label>文件格式<select id="export-format"><option value="docx">Word (.docx)</option><option value="txt">纯文本 (.txt)</option><option value="md">Markdown (.md)</option><option value="rtf">富文本 (.rtf)</option><option value="html">网页 (.html)</option></select></label>
+      <label>稿件<select id="export-scope"><option value="final">仅定稿</option><option value="latest">每章最新试读稿</option></select></label>
+      <label>导出范围<select id="export-range"><option value="all">全书</option><option value="range">指定章节</option></select></label>
+      <div class="chapter-bounds" id="export-bounds" hidden>
+        <select id="export-start" aria-label="导出起始章"></select>至<select id="export-end" aria-label="导出结束章"></select>
+      </div>
+      <label><input type="checkbox" id="export-split">按章拆分为 ZIP</label>
+      <label><input type="checkbox" id="export-indent">首行缩进</label>
+      <label><input type="checkbox" id="export-compact">压缩连续空行</label>
+      <span id="export-notice" role="status" hidden></span><a id="export" class="button" aria-describedby="export-notice" download>导出</a>
+    </div></details>
   <button id="theme-toggle" class="icon-button" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg><span id="theme-label" class="sr-only">夜晚模式</span></button></div>
   <div id="save-status" role="status" popover="manual" hidden></div>
 </header>
@@ -54,7 +65,7 @@
     <div class="desk-heading"><div><div class="kicker" id="chapter-kicker"><i></i><span id="chapter-number">第 1 章</span></div><div class="chapter-title-row"><h1 id="current-chapter">新章节</h1><button id="open-card-editor" class="card-trigger" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>章节卡<span id="card-trigger-dirty" class="dirty-dot" hidden></span></button></div></div>
     <ol class="steps" aria-label="本章进度"><li id="step-0"><button id="go-card"><b>1</b>章节卡</button></li><li id="step-1"><b>2</b>写作</li><li id="step-2"><button id="go-review"><b>3</b><span id="review-step-label">审稿·改稿</span></button></li><li id="step-3"><button id="go-ledger"><b id="final-step-number">4</b>定稿</button></li></ol></div>
     <section class="paper" aria-label="可编辑正文">
-      <div class="paper-tools"><strong><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>正文</strong><select id="version" aria-label="稿件版本"></select><span id="word-count">0 字</span><button id="chat-version" title="引用当前版本到创作助手聊天">引用全文</button></div>
+      <div class="paper-tools"><strong><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>正文</strong><select id="version" aria-label="稿件版本"></select><span id="word-count" tabindex="0">0 汉字</span><button id="chat-version" title="引用当前版本到创作助手聊天">引用全文</button></div>
       <div class="page-content">
         <div class="manuscript"><div id="body-marks" aria-hidden="true"></div><div id="selection-marks" aria-hidden="true"></div><textarea id="body" maxlength="80000" aria-label="可编辑正文" placeholder="从这里开始写作……" spellcheck="false"></textarea>
           <div class="selection-bar" id="selection-bar" role="toolbar" aria-label="选段操作" hidden><button id="chat-selection" title="按住 Ctrl 拖选多段文字">引用选段到聊天</button><span id="matching-issues"></span><span id="selection-hint" hidden>请先保存正文版本</span></div>
@@ -83,7 +94,7 @@
 </div>
       <button id="to-ledger" class="ledger-link">前往定稿台账<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></button></section>
         <section class="tool-panel" id="writer-panel" hidden>
-      <div class="row"><h2><span class="assistant-full">创作助手</span><span class="assistant-short" aria-hidden="true">助手</span>聊天</h2><span id="chat-model" class="hint"></span>
+      <div class="row"><span id="chat-model" class="hint"></span>
         <details class="chat-menu" id="chat-menu"><summary aria-label="聊天菜单">···</summary><div class="popover"><button id="personalize">个性化</button><button id="chat-clear">清空聊天并重来</button></div></details></div>
       <p class="hint">全书共用</p>
       <div id="chat-log" role="log" aria-label="全书创作助手聊天"></div>
@@ -95,11 +106,14 @@
       </div>
     </section>
 
-    <section id="ledger-panel" class="tool-panel" hidden>          <h2>定稿台账</h2><label for="notes">本章记录</label>
+    <section id="ledger-panel" class="tool-panel" hidden>
+      <div class="row"><h2>定稿台账</h2><button id="open-book-ledger">全书台账</button></div>
+      <label for="notes">本章记录</label>
           <p class="hint">确认人物知情、事件和伏笔变更。<span id="ledger-review-hint">后续章节会引用这里的记录。</span></p>
           <textarea id="notes" maxlength="16000" aria-describedby="note-state"></textarea>
           <p id="note-state" class="hint" hidden></p>
           <label id="override-option"><input id="override" type="checkbox"> <span id="override-label">明确接受审稿问题或按手工定稿导入</span></label>
+          <p id="approval-hint" class="hint" hidden></p>
           <div class="approval-actions">
             <button id="save-notes">保存记录</button>
             <button id="unapprove" hidden>取消定稿</button>
@@ -227,6 +241,18 @@
   <details id="stream-panel"><summary>模型输出预览</summary><pre id="stream-text"></pre><button id="stream-cancel">停止生成</button></details>
   <button id="stream-close" class="icon-button" aria-label="关闭模型输出预览">×</button>
 </div>
+<dialog id="book-ledger" aria-labelledby="book-ledger-title">
+  <div class="row"><h2 id="book-ledger-title">全书台账</h2><button id="close-book-ledger">关闭</button></div>
+  <p class="hint">仅显示各章当前定稿已保存的记录。点击章名可打开对应定稿。</p>
+  <div class="ledger-filters">
+    <input type="search" id="ledger-query" placeholder="搜索章名或台账内容" aria-label="搜索章名或台账内容">
+    <div class="chapter-bounds">
+      <select id="ledger-start" aria-label="台账起始章"></select>至<select id="ledger-end" aria-label="台账结束章"></select>
+    </div>
+  </div>
+  <p class="hint" id="ledger-count" role="status"></p>
+  <div id="ledger-list"></div>
+</dialog>
 <dialog id="local-intro" aria-labelledby="local-intro-title" aria-describedby="local-intro-message">
   <h2 id="local-intro-title">本地写作台</h2>
   <p id="local-intro-message">当前未配置模型 API，你已可以直接作为本地长篇稿纸使用。如需 AI 陪聊理清思路或审稿，可前往「设置 → AI 功能」按需开启。</p>

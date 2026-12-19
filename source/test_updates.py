@@ -99,6 +99,8 @@ class UpdateTests(unittest.TestCase):
         for _, payload in captured:
             self.assertEqual(payload['context']['card']['pacing'], '开头略写，中段放慢，结尾收住')
         self.assertEqual(captured[1][1]['draft'], captured[0][1].get('unused', '完整首段。\n\n完整末段。'))
+        self.assertNotIn("特别检查重复解释", json.dumps(captured[0][1], ensure_ascii=False))
+        self.assertEqual(json.dumps(captured[1][1], ensure_ascii=False).count("特别检查重复解释"), 1)
         self.assertEqual(captured[1][1]['context']['review_requirements'], '特别检查重复解释')
         self.assertTrue(self.app.state('main', 1)['draft']['current_review'])
         self.action('review_requirements', review_requirements='改查人物知情')
@@ -215,7 +217,7 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(novel.AppError, "重新核对"):
             approve(override=True, expected_review=False)
         self.action("review-ai-style", review_ai_style=True)
-        with self.assertRaisesRegex(novel.AppError, "过期"):
+        with self.assertRaisesRegex(novel.AppError, "仍有问题"):
             approve()
         self.assertEqual(read()["notes"], before["notes"])
         stale = read()
@@ -223,7 +225,7 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(read()["current_review"])
         self.assertEqual(read()["report"], stale["report"])
         self.assertEqual(read()["body"], before["body"])
-        with self.assertRaisesRegex(novel.AppError, "过期"):
+        with self.assertRaisesRegex(novel.AppError, "仍有问题"):
             approve()
         self.assertEqual(read()["notes"], "修改后的台账")
         self.assertEqual(read()["id"], final)
@@ -262,6 +264,23 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(state["chapters"][0]["stale"])
         self.assertFalse(state["draft"]["current_review"])
         self.assertEqual(len(state["versions"]), 1)
+
+    def test_preferences_allow_approval_without_waiving_rules(self):
+        self.card()
+        version = self.action("manual", number=1, body="他推开门。")["version"]
+        with patch.object(novel, "call_model", return_value=review_fixture("他推开门。")):
+            self.action("review", number=1, version=version)
+        self.action("review_requirements", review_requirements="检查时间", review_ai_style=True)
+        self.action("style", style="短句")
+        self.action("approve", number=1, version=version, override=False)
+        state = self.app.state("main", 1)
+        self.assertTrue(state["draft"]["approved"])
+        self.assertFalse(state["manual_accept"])
+        self.assertFalse(state["draft"]["current_review"])
+        self.assertEqual(self.action("rules", rules="冬天")["affected"], 1)
+        self.assertEqual(self.action("rules", rules="冬天")["affected"], 0)
+        with self.assertRaisesRegex(novel.AppError, "过期"):
+            self.action("approve", number=1, version=version)
 
     def test_preferences_do_not_demote_final_or_mask_evidence_changes(self):
         self.card()
@@ -458,6 +477,32 @@ class UpdateTests(unittest.TestCase):
         restored = self.app.state(imported, 1, first)['draft']
         self.assertEqual((restored['notes'], restored['notes_saved']), ('', 1))
         self.assertEqual(self.app.state(imported, 1, second)['draft']['notes'], '新记录')
+
+    def test_book_ledger_and_ranged_export_follow_display_order_and_current_final(self):
+        first = self.final(1, "一稿")
+        self.action("manual", number=1, body="试读稿")
+        self.card(2)
+        third = self.final(3, "三稿")
+        self.action("save-notes", number=3, version=third, notes="第三章记录")
+        self.action("move-chapter", number=3, target=1, confirmed=True)
+        state = self.app.state("main")
+        entries = self.action("book-ledger")["entries"]
+        self.assertEqual([(e["position"], e["number"], e["canon"], e["notes"]) for e in entries],
+                         [(1, 3, third, "第三章记录"), (2, 1, first, "秘密台账")])
+        self.assertTrue(all("body" not in e for e in entries))
+        def rows(**kwargs):
+            return [r["body"] for r in self.app.export_rows("main", **kwargs)]
+        self.assertEqual(rows(start=1, end=2), ["三稿", "一稿"])
+        self.assertEqual(rows(start=2, end=2, trial=True), ["试读稿"])
+        with self.assertRaisesRegex(novel.AppError, "跳过"):
+            rows(start=2, end=3)
+        self.assertEqual(rows(start=2, end=3, omissions=state["export_omissions"]["final"]), ["一稿"])
+        for bounds in ((1, None), (0, 2), (2, 1)):
+            with self.assertRaisesRegex(novel.AppError, "起止章"):
+                rows(start=bounds[0], end=bounds[1])
+        self.action("move-chapter", number=3, target=3, confirmed=True)
+        with self.assertRaisesRegex(novel.AppError, "章节顺序"):
+            rows(start=1, end=2, layout=state["layout"])
 
     def test_export_confirms_exact_missing_chapters_for_each_scope(self):
         old = self.final(1, '旧版')

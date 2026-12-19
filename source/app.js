@@ -6,6 +6,7 @@ function revisionInstruction() {
 }
 async function prepareWriting(operation, data, label, viewOnly=false) {
   requireCleanDraft();
+  if (!viewOnly && aiFeatures().review && $("auto-review").checked) requireSavedReviewSettings();
   requireAppliedProfiles(["writer"]);
   const generating = operation === "generate";
   const useChat = $(generating ? "use-chat" : "revision-use-chat").checked;
@@ -59,6 +60,7 @@ function updateButtons() {
   for (const id of buttonIds) $(id).disabled = busy;
   $("version").disabled = busy || !draft;
   $("save-notes").disabled = busy || !draft;
+  $("open-book-ledger").disabled = busy || !project;
   $("unapprove").hidden = !draft?.approved;
   $("unapprove").disabled = busy || !draft?.approved;
   $("review_requirements").readOnly = busy;
@@ -464,6 +466,12 @@ function paint() {
     $("project-select").append(option);
   }
   $("project-select").value = project;
+  if (project !== displayedLocation?.project || $("export-range").dataset.layout !== (state.layout ?? "") ||
+      $("export-start").options.length !== state.chapters.length) {
+    $("export-range").value = "all";
+    $("export-range").dataset.layout = state.layout ?? "";
+    setChapterBounds("export", state.chapters);
+  }
   updateExport();
   if (!$("profiles").children.length) buildProfiles();
   paintAiFeatures();
@@ -551,6 +559,11 @@ function paintReview() {
   if (reviewChoices.key !== key) reviewChoices = {key, cards:new Map()};
   $("issues").replaceChildren();
   const changes = draft?.review_changes || {};
+  const hint = $("approval-hint");
+  hint.hidden = !changes.preferences && !changes.evidence;
+  hint.textContent = changes.evidence ? "审稿依据已变化。请重新审稿，或勾选人工接受后定稿。" :
+    changes.preferences ? changes.preferences.join("、") + "已变更，旧审稿仍可参考。" +
+      (report.issues.length ? "仍有审稿问题需要处理。" : "可以直接定稿。") : "";
   $("review-state").textContent = !report ? "未审" : changes.evidence ? "审稿已过期" : changes.preferences ? "旧审稿设置" :
     report.issues.length ? report.issues.length + " 个问题" : "未报告问题";
   $("review-state").className = "badge" + (report && (!draft.current_review || report.issues.length) ? " warn" : "");
@@ -561,15 +574,25 @@ function paintReview() {
     return;
   }
   if (report.skipped_refs?.length) $("issues").append(el("p", "本次未核对第 " + report.skipped_refs.join("、") + " 章，审稿时没有可用的引用稿件。", "hint"));
-  if (report.draft_characters) $("issues").append(el("p", "本次审查正文：" + report.draft_characters + " 字符", "hint"));
-  if (report.model) $("issues").append(el("p", "审稿模型 " + report.model, "hint"));
   if (changes.preferences) $("issues").append(el("p", "此报告按旧设置生成，已变更的项目包括" + changes.preferences.join("、") + "。", "hint"));
-  if (changes.evidence) $("issues").append(el("p", "正文或审稿依据已变化，建议重新审稿。", "hint"));
-  if (!draft.current_review && !draft.approved) $("issues").append(el("p", "定稿前可重新审稿，或在台账中勾选人工接受。", "hint"));
-  if (!report.issues.length) $("issues").append(el("p", "本次审稿未报告问题。可继续人工复读正文。", "hint"));
-  for (const [key, title] of [["logic","章内逻辑"],["ai_style","疑似 AI 痕迹"],["pacing","行文节奏"]]) {
-    if (report[key]) { const section = el("section", undefined, "issue"); section.append(el("h3", title), el("p", report[key])); $("issues").append(section); }
+  if (changes.evidence) $("issues").append(el("p", "正文或审稿依据已变化，请重新审稿或在台账中勾选人工接受。", "hint"));
+  const summary = el("details", undefined, "review-summary");
+  summary.open = reviewChoices.summaryOpen ?? false;
+  summary.ontoggle = () => {
+    if (summary.isConnected && reviewChoices.key === key) reviewChoices.summaryOpen = summary.open;
+  };
+  summary.append(el("summary", "审稿总评"));
+  const meta = [report.model, report.draft_characters && "正文 " + report.draft_characters + " 字符"].filter(Boolean);
+  if (meta.length) summary.append(el("p", meta.join(" · "), "hint"));
+  for (const [field, title] of [["logic","章内逻辑"],["pacing","行文节奏"],["ai_style","疑似 AI 痕迹"]]) {
+    if (report[field]) {
+      const section = el("section", undefined, "issue");
+      section.append(el("h3", title), el("p", report[field]));
+      summary.append(section);
+    }
   }
+  if (summary.children.length > 1) $("issues").append(summary);
+  if (!report.issues.length) $("issues").append(el("p", "本次审稿未报告问题。可继续人工复读正文。", "hint"));
   report.issues.forEach((issue, index) => {
     const box = el("article", undefined, "issue");
     box.id = "issue-" + index;
@@ -596,12 +619,13 @@ function paintReview() {
       decision.textContent = card.decision === "adopted" ? "已采用" : "已忽略";
       ignore.textContent = card.decision === "ignored" ? "取消忽略" : "忽略";
       ignore.setAttribute("aria-pressed", String(card.decision === "ignored"));
+      adopt.title = card.decision === "adopted" ? "取消采用" : "采用这条建议";
       adopt.setAttribute("aria-pressed", String(card.decision === "adopted"));
     }
     toggle.onclick = () => { card.expanded = !card.expanded; syncCard(); };
     function decide(next) {
       card.decision = card.decision === next ? "" : next;
-      if (next === "ignored") card.expanded = !card.decision;
+      card.expanded = !card.decision;
       syncCard();
       paintManuscript();
     }
@@ -788,6 +812,7 @@ async function savePersona() {
 async function writeThenReview(name, data) {
   const automatic = aiFeatures().review && $("auto-review").checked;
   const persona = $("commentator-persona").value, reply = $("comment-reply").value;
+  const reviewEdits = reviewSettingsChanged() ? $("review_requirements").value : null;
   await stageNotes();
   const result = await action(name, data);
   if (result.unchanged) {
@@ -795,6 +820,7 @@ async function writeThenReview(name, data) {
     return;
   }
   await load(data.number, result.version);
+  if (reviewEdits !== null) $("review_requirements").value = reviewEdits;
   $("commentator-persona").value = persona;
   $("comment-reply").value = reply;
   updateButtons();
@@ -813,11 +839,13 @@ async function writeThenReview(name, data) {
     status("正文已保存并显示。自动审查未完成：" + error.message + " 可点击「审查当前版本」重试。", true);
   }
 }
+function requireSavedReviewSettings() {
+  if (reviewSettingsChanged()) throw Error("审稿要求有未保存的编辑，请在审稿前保存。");
+}
 function requireCleanDraft() {
   if (draftChanged()) throw Error("正文有未保存的编辑，请先保存为新版本。");
   if (cardChanged()) throw Error("章节卡有未保存的编辑，请先保存章节卡。");
   if ($("rules").value !== rulesBaseline) throw Error("故事规则有未保存的编辑，请先保存规则。");
-  if (aiFeatures().review && reviewSettingsChanged()) throw Error("审稿要求有未保存的编辑，请先保存。");
   if ($("style").value !== styleBaseline) throw Error("写作风格有未保存的编辑，请先保存风格。");
 }
 async function keepEdits(number, id) {
@@ -846,8 +874,11 @@ function countWords() {
   const selected = selectedRanges.reduce((count, [start,end]) => count + [...text.slice(start,end)].length, 0);
   const latest = (state.chapters || []).reduce((n,c) => n + (c.latest_characters || 0), 0);
   const total = (state.chapters || []).reduce((n,c) => n + (c.canon_characters || 0), 0);
-  $("word-count").textContent = "本章 " + [...text].length + " 字符 · 汉字 " +
-    (text.match(/\p{Script=Han}/gu) || []).length + " · 选中 " + selected + " · 全书最新稿 " + latest + " · 全书已定稿 " + total + " 字符";
+  const count = $("word-count");
+  count.textContent = (text.match(/\p{Script=Han}/gu) || []).length + " 汉字" + (selected ? " · 选中 " + selected : "");
+  count.title = "本章 " + [...text].length + " 字符 · 全书最新稿 " + latest + " 字符 · 全书已定稿 " + total + " 字符";
+  count.setAttribute("aria-label", count.textContent + " · " + count.title);
+  $("manual").className = draftChanged() ? "primary" : "";
 }
 document.addEventListener("keydown", event => {
   if (!event.ctrlKey) return;
@@ -957,20 +988,98 @@ $("delete-chapter").onclick = () => {
   $("chapter-menu").hidePopover();
   return changeChapterOrder("delete-chapter");
 };
+function setChapterBounds(prefix, chapters) {
+  const numbers = chapters.map(c => c.position ?? c.number);
+  for (const bound of ["start", "end"]) {
+    const field = $(prefix + "-" + bound);
+    field.replaceChildren();
+    for (const number of numbers) field.append(option(number, "第 " + number + " 章"));
+    field.value = (bound === "start" ? numbers[0] : numbers.at(-1)) ?? "";
+    field.disabled = !numbers.length;
+  }
+}
+
+function chapterRange(prefix) {
+  const start = Number($(prefix + "-start").value), end = Number($(prefix + "-end").value);
+  return {start, end, contains: chapter => {
+    const number = chapter.position ?? chapter.number;
+    return start <= number && number <= end;
+  }};
+}
+
+$("open-book-ledger").onclick = () => task("读取全书台账……", async () => {
+  const {entries} = await action("book-ledger", {});
+  const dialog = $("book-ledger"), query = $("ledger-query"), list = $("ledger-list");
+  query.value = "";
+  setChapterBounds("ledger", entries);
+  function filter() {
+    const range = chapterRange("ledger");
+    const term = query.value.trim().toLowerCase();
+    list.replaceChildren();
+    let count = 0;
+    for (const chapter of entries) {
+      if (!range.contains(chapter)) continue;
+      const heading = chapterHeading(chapter);
+      if (term && !heading.toLowerCase().includes(term) && !chapter.notes.toLowerCase().includes(term)) continue;
+      const row = el("article"), link = el("button", heading);
+      link.onclick = () => {
+        if (busy) return;
+        if (active === chapter.number && draft?.id === chapter.canon) {
+          dialog.close();
+          switchPanel("ledger");
+          return;
+        }
+        if (!canNavigate()) return;
+        dialog.close();
+        return task("读取定稿……", async () => {
+          await load(chapter.number, chapter.canon);
+          switchPanel("ledger");
+          status("已打开" + heading + "的定稿。");
+        });
+      };
+      row.append(link, el("p", chapter.notes || "尚无台账记录", chapter.notes ? "" : "hint"));
+      list.append(row);
+      count++;
+    }
+    list.scrollTop = 0;
+    $("ledger-count").textContent = !entries.length ? "还没有定稿章节。" :
+      range.start > range.end ? "起始章不能晚于结束章。" : count ? "共 " + count + " 章" : "没有匹配的台账。";
+  }
+  query.oninput = $("ledger-start").onchange = $("ledger-end").onchange = filter;
+  dialog.onclose = () => {
+    query.oninput = $("ledger-start").onchange = $("ledger-end").onchange = null;
+    list.replaceChildren();
+  };
+  filter();
+  openEditor("book-ledger", "ledger-query");
+});
+$("close-book-ledger").onclick = () => $("book-ledger").close();
+
 function updateExport() {
   const scope = $("export-scope").value || "final";
   const latest = scope === "latest";
-  const skipped = state.chapters.filter(chapter => latest ? !chapter.latest : !chapter.canon);
-  const empty = skipped.length === state.chapters.length;
+  const range = $("export-range").value === "range" ? chapterRange("export") : null;
+  $("export-bounds").hidden = !range;
+  const chapters = range ? state.chapters.filter(range.contains) : state.chapters;
+  const skipped = chapters.filter(chapter => latest ? !chapter.latest : !chapter.canon);
+  const empty = skipped.length === chapters.length;
   const notice = $("export-notice");
   notice.hidden = !empty && !skipped.length;
-  notice.textContent = empty ? (latest ? "暂无正文可导出。" : "暂无定稿可导出。") :
+  notice.textContent = range && range.start > range.end ? "起始章不能晚于结束章。" : empty ? (latest ? "暂无正文可导出。" : "暂无定稿可导出。") :
     "将跳过 " + skipped.length + " 个" + (latest ? "无正文" : "未定稿") + "的章节。";
   const link = $("export");
   link.setAttribute("aria-disabled", String(empty));
   const params = new URLSearchParams({project, format:$("export-format").value || "docx", scope,
     indent:Number($("export-indent").checked), compact:Number($("export-compact").checked)});
+  if (range) {
+    params.set("start", range.start);
+    params.set("end", range.end);
+  }
+  if (state.layout) params.set("layout", state.layout);
+  if ($("export-split").checked) params.set("split", "1");
+  link.textContent = $("export-split").checked ? "导出 ZIP" : "导出";
   link.href = "export?" + params;
+  if (empty) link.removeAttribute("href");
   link.onclick = event => {
     if (empty) return event.preventDefault();
     if (!skipped.length) return;
@@ -981,7 +1090,8 @@ function updateExport() {
     link.href = "export?" + params;
   };
 }
-for (const id of ["export-format","export-scope","export-indent","export-compact"]) $(id).onchange = updateExport;
+for (const id of ["export-format","export-scope","export-indent","export-compact",
+                  "export-range","export-start","export-end","export-split"]) $(id).onchange = updateExport;
 function pickedAiFeatures() {
   return {writer:$("ai-write").checked ? "write" : $("ai-chat").checked ? "chat" : "none",
     review:$("ai-review").checked, comment:$("ai-comment").checked};
@@ -1581,11 +1691,11 @@ async function saveSetting(name, field, value) {
   state[field] = result[field];
   if (state.workspace && field in state.workspace) state.workspace[field] = result[field];
   updateReviewStatus(result.review_changes);
-  return result[field];
+  return result;
 }
 $("review-ai-style").onchange = () => task(null, async () => {
   try {
-    const enabled = await saveSetting("review-ai-style", "review_ai_style", $("review-ai-style").checked);
+    const {review_ai_style: enabled} = await saveSetting("review-ai-style", "review_ai_style", $("review-ai-style").checked);
     status(enabled ? "已开启疑似 AI 痕迹审查。" : "已关闭疑似 AI 痕迹审查。");
   } finally {
     $("review-ai-style").checked = Boolean(state.review_ai_style);
@@ -1593,19 +1703,20 @@ $("review-ai-style").onchange = () => task(null, async () => {
 });
 $("save-review-requirements").onclick = () => task(null, async () => {
   const field = $("review_requirements");
-  field.value = reviewBaseline = await saveSetting("review_requirements", field.id, field.value);
+  field.value = reviewBaseline = (await saveSetting("review_requirements", field.id, field.value)).review_requirements;
   if ($("review_requirements-dialog").open) $("review_requirements-dialog").close();
-  status("审稿要求已保存，旧审稿可能需要复核。");
+  status("审稿要求已保存，下次审稿时生效。");
 });
 $("save-style").onclick = () => task(null, async () => {
-  $("style").value = styleBaseline = await saveSetting("style", "style", $("style").value);
+  $("style").value = styleBaseline = (await saveSetting("style", "style", $("style").value)).style;
   if ($("style-dialog").open) $("style-dialog").close();
   status("写作风格已保存，将用于本项目之后的生成与改稿。");
 });
 $("save-rules").onclick = () => task(null, async () => {
-  $("rules").value = rulesBaseline = await saveSetting("rules", "rules", $("rules").value);
+  const {rules, affected} = await saveSetting("rules", "rules", $("rules").value);
+  $("rules").value = rulesBaseline = rules;
   if ($("rules-dialog").open) $("rules-dialog").close();
-  status("故事规则已保存。旧审稿可能需要复核。");
+  status("故事规则已保存。" + (affected ? affected + " 份审稿报告仍引用原规则。" : ""));
 });
 $("save-card").onclick = () => task("保存章节卡……", async () => {
   const input = cardInput();
@@ -1643,6 +1754,7 @@ $("manual").onclick = () => task("保存正文版本……", async () => {
 });
 $("review").onclick = () => modelTask("正在独立审稿……", async () => {
   requireCleanDraft();
+  requireSavedReviewSettings();
   requireAppliedProfiles(["reviewer"]);
   await stageNotes();
   await action("review", {number:active, version:draft.id});

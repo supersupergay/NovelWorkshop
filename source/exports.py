@@ -19,11 +19,23 @@ def chapter_heading(number, title):
     return f"第 {number} 章 {title}"
 
 
-def export_document(name, rows, fmt, indent=False, compact=False):
+def export_document(name, rows, fmt, indent=False, compact=False, split=False):
     if fmt not in {"txt", "md", "docx", "html", "rtf"}:
         raise AppError("请选择 TXT、Markdown、Word DOCX、HTML 或 RTF 格式。")
     if not rows:
         raise AppError("所选范围没有可导出的正文。")
+    if split:
+        output = BytesIO()
+        width = max(3, len(str(max(row["number"] for row in rows))))
+        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+            for row in rows:
+                # One flat, Windows-safe path per display number, even for untitled chapters.
+                title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", row["title"])[:60].strip(" .")
+                filename = f"{row['number']:0{width}d}" + (" " + title if title else "")
+                content, _ = export_document(name, [row], fmt, indent, compact)
+                archive.writestr(filename + "." + fmt, content)
+        return output.getvalue(), "application/zip"
+
     sections = []
     for row in rows:
         body = row["body"]

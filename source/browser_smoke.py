@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -150,7 +151,7 @@ def check_selection_and_menus(page):
     excerpts = highlights.all_text_contents()
     assert copied == "\n".join(excerpts)
     assert excerpts[0].startswith("第一") and excerpts[1].startswith("第三")
-    expect(page.locator("#word-count")).to_contain_text(f"选中 {sum(map(len, excerpts))} ")
+    expect(page.locator("#word-count")).to_contain_text(f"选中 {sum(map(len, excerpts))}")
     area.evaluate("el => el.scrollTop = 300")
     page.wait_for_function("() => $('selection-marks').scrollTop === 300")
     assert button.bounding_box() == position
@@ -224,9 +225,44 @@ def check_writing_desk(page, root):
     page.locator("#new-card").click()
     page.locator("#close-card-editor").click()
     area.fill("无标题的第二章。")
+    expect(page.locator("#manual")).to_have_class("primary")
+    expect(page.locator("#word-count")).to_have_text("7 汉字")
     page.locator("#manual").click()
     expect(page.locator("#current-chapter")).to_have_text("2")
     expect(area).to_have_value("无标题的第二章。")
+    expect(page.locator("#manual")).not_to_have_class("primary")
+    page.locator("#go-ledger").click()
+    page.locator("#notes").fill("纸条藏在柜台下。")
+    page.locator("#approve").click()
+    page.wait_for_function("() => !busy && draft.approved")
+    page.locator("#chapters .chapter").first.click()
+    expect(page.locator("#current-chapter")).to_have_text("1")
+    page.locator("#open-book-ledger").click()
+    page.locator("#ledger-query").fill("窗台")
+    expect(page.locator("#ledger-list article")).to_have_count(0)
+    page.locator("#ledger-query").fill("柜台")
+    page.locator("#ledger-list button").click()
+    expect(page.locator("#current-chapter")).to_have_text("2")
+    expect(page.locator("#notes")).to_have_value("纸条藏在柜台下。")
+    page.locator("#notes").fill("尚未保存的修改")
+    page.locator("#open-book-ledger").click()
+    expect(page.locator("#ledger-list")).to_contain_text("纸条藏在柜台下。")
+    page.locator("#ledger-list button").click()
+    expect(page.locator("#notes")).to_have_value("尚未保存的修改")
+    page.locator("#notes").fill("纸条藏在柜台下。")
+    page.locator("#export-menu summary").click()
+    page.locator("#export-format").select_option("txt")
+    page.locator("#export-range").select_option("range")
+    page.locator("#export-start").select_option("2")
+    page.locator("#export-split").check()
+    expect(page.locator("#export-notice")).to_be_hidden()
+    with page.expect_download() as exported:
+        page.locator("#export").click()
+    assert exported.value.suggested_filename.endswith(".zip")
+    with ZipFile(exported.value.path()) as archive:
+        assert archive.namelist() == ["002.txt"]
+        assert "无标题的第二章。" in archive.read("002.txt").decode("utf-8-sig")
+    page.locator("#current-chapter").click()
 
 
 def main():

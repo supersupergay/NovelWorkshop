@@ -419,6 +419,22 @@ class ManagementTests(unittest.TestCase):
         with self.assertRaises(providers.AppError):export_document('书',[],'txt')
         with self.assertRaises(providers.AppError):export_document('书',rows,'pdf')
 
+    def test_split_export_has_flat_numbered_names_and_isolated_contents(self):
+        rows = [dict(number=7, title="", body="无题"), dict(number=10, title="../章名\\\\危险:?", body="末章")]
+        for fmt in ("txt", "md", "docx", "rtf", "html"):
+            data, mime = export_document("书名", rows, fmt, indent=True, split=True)
+            self.assertEqual(mime, "application/zip")
+            with ZipFile(io.BytesIO(data)) as archive:
+                self.assertEqual(archive.namelist()[0], "007." + fmt)
+                self.assertTrue(archive.namelist()[1].startswith("010 "))
+                for name, row in zip(archive.namelist(), rows, strict=True):
+                    self.assertNotRegex(name, r'[/\\:*?"<>|]')
+                    if fmt == "docx":
+                        with ZipFile(io.BytesIO(archive.read(name))) as docx:
+                            self.assertIn(row["body"], docx.read("word/document.xml").decode())
+                    else:
+                        self.assertEqual(archive.read(name), export_document("书名", [row], fmt, indent=True)[0])
+
     def test_long_rtf_is_linear_and_retains_ending(self):
         start=time.monotonic()
         data,_=export_document('长篇',[{'number':1,'title':'章','body':'文'*500000+'终'}],'rtf')
