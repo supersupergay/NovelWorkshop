@@ -123,7 +123,7 @@ async function setAiFeatures(writing,review,comment){
  elements.get('body').value='甲“引文”。尾声。';run('draft.report={logic:"总评内容",issues:[{draft_quote:"引文",source_quote:"引文",source_id:"DRAFT",draft_verified:true,source_verified:true,reason:"问题",suggestion:"修改",severity:"低",kind:"节奏"}]};paintReview()');
  const issue=elements.get('issues').children.find(e=>e.tagName==='article');
  const summary=elements.get('issues').children.find(e=>e.tagName==='details');
- assert(!summary.open && summary.children[0].textContent==='审稿总评');
+ assert(summary.open && summary.children[0].textContent==='审稿总评');
  assert(elements.get('issues').children.indexOf(summary)<elements.get('issues').children.indexOf(issue));
  const [issueHeading, issueFold]=issue.children;
  const issueDetails=issueFold.children[0].children[0];
@@ -133,12 +133,14 @@ async function setAiFeatures(writing,review,comment){
  assert.equal(run('issueRanges.length'),1);
  assert.equal(issueDetails.children.filter(e=>e.className==='quote').length,1);
  adopt.onclick();assert(issueFold.inert);assert(run('revisionInstruction()').includes('建议：修改'));
- assert.equal(decision.textContent,'已采用');
- fold.onclick();ignore.onclick();assert(issueFold.inert);assert.equal(decision.textContent,'已忽略');
+ assert(!decision.hidden);assert.equal(decision.textContent,'已采用');
+ fold.onclick();assert(!issueFold.inert && !decision.hidden);
+ fold.onclick();assert(issueFold.inert && !decision.hidden);
+ fold.onclick();ignore.onclick();assert(issueFold.inert && !decision.hidden);assert.equal(decision.textContent,'已忽略');
  assert(!run('revisionInstruction()').includes('建议：修改'));
  assert.equal(run('issueRanges.length'),0);
  assert.equal(elements.get('body-marks').children.length,0);
- ignore.onclick();assert.equal(run('issueRanges.length'),1);
+ ignore.onclick();assert(decision.hidden);assert.equal(run('issueRanges.length'),1);
  ignore.onclick();adopt.onclick();assert.equal(run('issueRanges.length'),1);
  run('bodyBaseline='+JSON.stringify(baseline));
  fold.onclick();
@@ -422,6 +424,10 @@ async function setAiFeatures(writing,review,comment){
  assert.equal(link['aria-disabled'],'true');
  await click('open-book-ledger');
  const search=elements.get('ledger-query');
+ search.value='标题2，标题4、标题2 [.*';search.oninput();
+ const results=elements.get('ledger-list');
+ assert.equal(results.children.length,2);
+ assert.deepEqual(results.children.map(row=>row.children[0].children.find(e=>e.tagName==='mark').textContent),['标题2','标题4']);
  search.value='标题4';search.oninput();
  assert.equal(elements.get('ledger-list').children.length,1);
  elements.get('ledger-end').value='2';elements.get('ledger-end').onchange();
@@ -443,7 +449,7 @@ async function setAiFeatures(writing,review,comment){
  elements.get('body').value='长文'.repeat(40000);
  await run('queueProjectSave(true)');
  const savedVersion=run('draft.id');
- assert(elements.get('save-status').textContent.includes('新版本 #'+savedVersion));
+ assert(elements.get('status').textContent.includes('新版本 #'+savedVersion));
  assert(elements.get('save-status').textContent.includes('项目文件保存失败'));
  assert(!elements.get('project-save-error').hidden);
  let posted;
@@ -452,7 +458,9 @@ async function setAiFeatures(writing,review,comment){
    return liveFetch(route,config);
  };
  run('pendingRefs=[0,1].map(start=>({kind:"selection",chapter:active,version:draft.id,start,text:draft.body.slice(start,start+70000)}))');
+ run('status("已有状态")');
  await run('queueProjectSave(true)');
+ assert.equal(elements.get('status').textContent,'已有状态');
  assert(elements.get('project-save-error').hidden);
  assert.equal(run('draft.id'),savedVersion);
  assert.equal(run('state.versions.length'),1);

@@ -577,7 +577,7 @@ function paintReview() {
   if (changes.preferences) $("issues").append(el("p", "此报告按旧设置生成，已变更的项目包括" + changes.preferences.join("、") + "。", "hint"));
   if (changes.evidence) $("issues").append(el("p", "正文或审稿依据已变化，请重新审稿或在台账中勾选人工接受。", "hint"));
   const summary = el("details", undefined, "review-summary");
-  summary.open = reviewChoices.summaryOpen ?? false;
+  summary.open = reviewChoices.summaryOpen ?? true;
   summary.ontoggle = () => {
     if (summary.isConnected && reviewChoices.key === key) reviewChoices.summaryOpen = summary.open;
   };
@@ -615,8 +615,8 @@ function paintReview() {
     function syncCard() {
       toggle.setAttribute("aria-expanded", String(card.expanded));
       fold.inert = !card.expanded;
-      decision.hidden = card.expanded || !card.decision;
-      decision.textContent = card.decision === "adopted" ? "已采用" : "已忽略";
+      decision.hidden = !card.decision;
+      decision.textContent = card.decision === "adopted" ? "已采用" : card.decision === "ignored" ? "已忽略" : "";
       ignore.textContent = card.decision === "ignored" ? "取消忽略" : "忽略";
       ignore.setAttribute("aria-pressed", String(card.decision === "ignored"));
       adopt.title = card.decision === "adopted" ? "取消采用" : "采用这条建议";
@@ -1007,6 +1007,30 @@ function chapterRange(prefix) {
   }};
 }
 
+function ledgerSearchPattern(query) {
+  const terms = [...new Set(query.split(/[\s,，、]+/u).filter(Boolean))];
+  if (!terms.length) return null;
+  // Look ahead at each position so overlapping keywords both get highlighted.
+  const literals = terms.sort((a, b) => b.length - a.length).map(term => term.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"));
+  return new RegExp("(?=(" + literals.join("|") + "))", "giu");
+}
+
+function ledgerText(text, pattern) {
+  if (!pattern) return [text];
+  const parts = [];
+  let end = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = Math.max(end, match.index), stop = match.index + match[1].length;
+    if (stop <= start) continue;
+    if (start > end) parts.push(text.slice(end, start));
+    parts.push(el("mark", text.slice(start, stop)));
+    end = stop;
+  }
+  if (!end) return null;
+  if (end < text.length) parts.push(text.slice(end));
+  return parts;
+}
+
 $("open-book-ledger").onclick = () => task("读取全书台账……", async () => {
   const {entries} = await action("book-ledger", {});
   const dialog = $("book-ledger"), query = $("ledger-query"), list = $("ledger-list");
@@ -1014,14 +1038,21 @@ $("open-book-ledger").onclick = () => task("读取全书台账……", async () 
   setChapterBounds("ledger", entries);
   function filter() {
     const range = chapterRange("ledger");
-    const term = query.value.trim().toLowerCase();
+    const pattern = ledgerSearchPattern(query.value);
     list.replaceChildren();
     let count = 0;
     for (const chapter of entries) {
       if (!range.contains(chapter)) continue;
       const heading = chapterHeading(chapter);
-      if (term && !heading.toLowerCase().includes(term) && !chapter.notes.toLowerCase().includes(term)) continue;
-      const row = el("article"), link = el("button", heading);
+      const titleParts = ledgerText(heading, pattern), noteParts = ledgerText(chapter.notes, pattern);
+      if (!titleParts && !noteParts) continue;
+      const row = el("article"), link = el("button"), notes = el("p");
+      link.append(...(titleParts || [heading]));
+      if (chapter.notes) notes.append(...(noteParts || [chapter.notes]));
+      else {
+        notes.className = "hint";
+        notes.textContent = "尚无台账记录";
+      }
       link.onclick = () => {
         if (busy) return;
         if (active === chapter.number && draft?.id === chapter.canon) {
@@ -1037,7 +1068,7 @@ $("open-book-ledger").onclick = () => task("读取全书台账……", async () 
           status("已打开" + heading + "的定稿。");
         });
       };
-      row.append(link, el("p", chapter.notes || "尚无台账记录", chapter.notes ? "" : "hint"));
+      row.append(link, notes);
       list.append(row);
       count++;
     }
@@ -1590,7 +1621,7 @@ async function drainProjectSaves() {
   try {
     while (projectSaves.length) {
       const {shortcut, owner} = projectSaves.shift();
-      let versionMessage = "", versionError = false;
+      let versionFailure = "";
       try {
         if (!project) throw Error("请先选择项目。");
         if (owner && owner !== project) throw Error("项目已切换，请在原项目中重新保存。");
@@ -1600,11 +1631,10 @@ async function drainProjectSaves() {
         if (shortcut && area.value.trim() && (active === null || (draftChanged() && !cardChanged()))) {
           try {
             await saveManuscript();
-            versionMessage = "正文已保存为新版本 #" + draft.id + "。";
+            status("正文已保存为新版本 #" + draft.id + "。");
           } catch (error) {
             // Incomplete card fields can still be recovered from a project snapshot.
-            versionMessage = "正文版本保存失败。" + error.message + " ";
-            versionError = true;
+            versionFailure = "正文版本保存失败。" + error.message + " ";
           }
         }
         const workspace = captureWorkspace();
@@ -1612,9 +1642,9 @@ async function drainProjectSaves() {
         state.workspace = workspace;
         projectSaveFailures.delete(project);
         paintSaveFailure();
-        saveMessage(versionMessage + "项目已保存：" + result.path + (result.notice || ""), versionError);
+        saveMessage(versionFailure + "项目已保存：" + result.path + (result.notice || ""), Boolean(versionFailure));
       } catch (error) {
-        const message = versionMessage + "项目文件保存失败。" + error.message;
+        const message = versionFailure + "项目文件保存失败。" + error.message;
         if (project && (!owner || owner === project)) {
           projectSaveFailures.set(project, message);
           paintSaveFailure();

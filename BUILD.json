@@ -1,9 +1,9 @@
 {
-  "version": "v1.3",
+  "version": "v1.4",
   "architecture": "Windows x64",
   "runtime": "CPython 3.13.5",
-  "executable": "NovelWorkshop_v1.3.exe",
-  "sha256": "48e69ed048ae96676237990df9641e8bcc6c8233d62d9170a5d245d3f606663a",
+  "executable": "NovelWorkshop_v1.4.exe",
+  "sha256": "3d06275c80b7c1c96834d59448113b9395749b50a90b55b9a7f971b5f287b2b0",
   "icon": "source/icon.ico",
   "editable_exports": [
     "docx",
