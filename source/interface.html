@@ -245,7 +245,7 @@
   <div class="row"><h2 id="book-ledger-title">全书台账</h2><button id="close-book-ledger">关闭</button></div>
   <p class="hint">仅显示各章当前定稿已保存的记录。点击章名可打开对应定稿。</p>
   <div class="ledger-filters">
-    <input type="search" id="ledger-query" placeholder="搜索章名或台账内容" aria-label="搜索章名或台账内容">
+    <input type="search" id="ledger-query" placeholder="搜索章名或台账，多词用空格或逗号分隔" aria-label="搜索章名或台账内容">
     <div class="chapter-bounds">
       <select id="ledger-start" aria-label="台账起始章"></select>至<select id="ledger-end" aria-label="台账结束章"></select>
     </div>
@@ -304,15 +304,15 @@
   </div>
   <div class="chapter-dialog-grid">
     <div class="chapter-copy">
-      <label>本章内容与篇幅<textarea id="goal" maxlength="12000" rows="5" placeholder="这一章要发生什么，哪些信息可以揭晓？"></textarea></label>
-      <label>行文节奏<textarea id="pacing" maxlength="6000" rows="3" placeholder="哪些场景详写，哪些信息延后？"></textarea></label>
+      <label>本章内容与篇幅<textarea id="goal" maxlength="12000" rows="5" placeholder="这一章要发生什么，哪些信息可以揭晓？（选填）"></textarea></label>
+      <label>行文节奏<textarea id="pacing" maxlength="6000" rows="3" placeholder="哪些场景详写，哪些信息延后？（选填）"></textarea></label>
     </div>
     <div class="chapter-fields">
       <input id="number" type="hidden">
-      <label>标题<input id="title" maxlength="200" placeholder="选填"></label>
-      <label>标签<input id="tags" maxlength="1000" placeholder="输入标签，按逗号分隔"></label>
+      <label>标题<input id="title" maxlength="200" placeholder="输入章节标题（选填）"></label>
+      <label>标签<input id="tags" maxlength="1000" placeholder="输入标签，按逗号分隔（选填）"></label>
       <div id="card-tags" class="tag-list" aria-label="章节标签"></div>
-      <label id="card-refs-field">必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9"></label>
+      <label id="card-refs-field">必须引用的定稿章号<input id="refs" maxlength="200" placeholder="例如 1，3，9（选填）"></label>
     </div>
   </div>
   <div class="dialog-actions">
